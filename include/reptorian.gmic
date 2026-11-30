@@ -8283,91 +8283,110 @@ if $alpha_mode==2&&!$contain_alpha
 else
 	crop[-1] 0,{$number_of_colors-1}
 fi
-#@cli rep_correct_exp_nm: string
+#@cli rep_correct_exp_nm: err_out={ 0=stdout | 1=stderr },string
 #@cli : Return corrected file name for exporting files.
-#@cli : Note: Every single arguments applied to this command counts as a single string.
+#@cli : Note: ${2--1} is treated as a single argument.
 rep_correct_exp_nm:
-check $#
+skip ${1=1}
 
 u {`"
-	export_name='"{:"$*"}"';
+	const std_mode=$1;
+    export_name='"{:"${2--1}"}"';
+    std=vector256();
 
-	const _dot=_'.';
-	const __=_' ';
-	const size_exp_nm=size(export_name);
+    const _dot=_'.';
+    const __=_' ';
+    const size_exp_nm=size(export_name);
 
-	pos_char=-1;
-	df=write=0;
-	dp=length_of_export_name=size_exp_nm;
-	sd=1;
+    pos_char=-1;
+    df=write=0;
+    dp=length_of_export_name=size_exp_nm;
+    sd=1;
 
-	while(++pos_char<size_exp_nm,
-		cur_char=export_name[pos_char];
+    while(++pos_char<size_exp_nm,
+        cur_char=export_name[pos_char];
 
-		if(!df&&cur_char==_dot,
-			df=1;
-			dp=write;
+        if(!df&&write&&cur_char==_dot,
+            df=1;
+            dp=write;
+        );
+
+        if(!(isint(cur_char,0x00,0x1f)||isin(cur_char,"{'\"#<>:/?*|"\\"'}")||((df||sd)&&cur_char==__)),
+            if(write!=pos_char,export_name[write]=cur_char;);
+            ++write;
+            sd=cur_char==__;
+        ,--length_of_export_name;);
+    );
+
+    if(!df,dp=length_of_export_name;);
+
+    !dp?(
+		if(std_mode,run('error null_trunc_name'););
+		copy(std,'#null_trunc_name');
+    ):(
+		if(export_name[dp-1]==__,
+			if(length_of_export_name>dp,
+				copy(export_name[dp-1],export_name[dp],length_of_export_name-dp,1,1);
+			);
+			--length_of_export_name;
+			--dp;
 		);
 
-		if(!(isint(cur_char,0x00,0x1f)||isin(cur_char,"{'\"#<>:/?*|"\\"'}")||((df||sd)&&cur_char==__)),
-			if(write!=pos_char,export_name[write]=cur_char;);
-			++write;
-			sd=cur_char==__;
-		,--length_of_export_name;);
-	);
+		i_dp=dp+1;
+		if(i_dp<length_of_export_name,
+			pos_char=write=i_dp;
+			ext_end=length_of_export_name;
+			sp=1;
 
-	if(!df,dp=length_of_export_name;);
+			while(pos_char<ext_end,
+				cur_char=export_name[pos_char];
 
-	if(!dp,run('error null_name'););
+				if(!(sp&&cur_char==_dot),
+					export_name[write]=lowercase(cur_char);
+					++write;
+				);
 
-	if(export_name[dp-1]==__,
-		if(length_of_export_name>dp,
-			copy(export_name[dp-1],export_name[dp],length_of_export_name-dp,1,1);
-		);
-		--length_of_export_name;
-		--dp;
-	);
-
-	i_dp=dp+1;
-	if(i_dp<length_of_export_name,
-		pos_char=write=i_dp;
-		ext_end=length_of_export_name;
-		sp=1;
-
-		while(pos_char<ext_end,
-			cur_char=export_name[pos_char];
-
-			if(!(sp&&cur_char==_dot),
-				export_name[write]=lowercase(cur_char);
-				++write;
+				sp=cur_char==_dot;
+				++pos_char;
 			);
 
-			sp=cur_char==_dot;
-			++pos_char;
+			length_of_export_name=write;
 		);
 
-		length_of_export_name=write;
+		isint(dp,3,7)?(
+			dp<5?(sn3=uppercase(export_name[0,3]);0;):
+			dp==6?(sn6=uppercase(export_name[0,6]);0;);
+			reserved=
+				dp==3?(isin(sn3,'CON','AUX','PRN','NUL')):
+				dp==4?(isin(sn3,'COM','LPT')&&isint(export_name[dp-1],_'0',_'9')):
+				dp==6?(isin(sn6,'CLOCK$','CONIN$')):
+				dp==7?(same(export_name,'CONOUT$',7,0)):
+				0;
+		):(reserved=0;);
+
+		reserved?(
+			if(std_mode,run('error reserved_nm'););
+			copy(std,'#reserved_nm');
+		):(
+			if(export_name[length_of_export_name-1]==_dot,--length_of_export_name);
+
+			if(length_of_export_name<size_exp_nm,export_name[length_of_export_name]=0;);
+
+			!length_of_export_name||(length_of_export_name<=2&&export_name[0]==_dot&&export_name[length_of_export_name-1]==_dot)?(
+				if(std_mode,run('error null_trunc_name'););
+				copy(std,'#null_trunc_name');
+			):(
+				length_of_export_name>0xff?(
+					if(std_mode,run('error exc_out_len'););
+					copy(std,'#exc_out_len');
+				):(
+					copy(std,export_name,length_of_export_name);
+				);
+			);
+		);
 	);
 
-	reserved=
-		dp==3?(same(export_name,'CON',3,0)||same(export_name,'PRN',3,0)||
-		       same(export_name,'AUX',3,0)||same(export_name,'NUL',3,0)):
-		dp==4?((same(export_name,'COM',3,0)||same(export_name,'LPT',3,0))&&
-		       isint(export_name[dp-1],_'0',_'9')):
-		dp==6?((same(export_name,'CLOCK',5,0)||same(export_name,'CONIN',5,0))&&
-		       export_name[dp-1]==36):
-		dp==7?(same(export_name,'CONOUT',6,0)&&export_name[dp-1]==36):
-		0;
-
-	if(reserved,run('error reserved_nm'););
-
-	if(export_name[length_of_export_name-1]==_dot,--length_of_export_name);
-
-	if(length_of_export_name<size_exp_nm,export_name[length_of_export_name]=0;);
-
-	if(length_of_export_name>0xff,run('error exc_out_len'));
-
-	export_name;
+    std;
 "`}
 #@cli rep_find_factors_of: num_0...
 #@cli : Return the factors found in all numbers at once.
@@ -29540,8 +29559,7 @@ fx_emboss_relief:
 if !$7 remove_opacity fi
 rep_emboss_relief ${1-6}
 fx_emboss_relief_preview: gui_split_preview "fx_emboss_relief ${1-7}",${-3--1}
-
-#@gui Premade Palette:fx_rep_premade_palette,fx_rep_premade_palette_preview(0):.
+#@gui Premade Palette:__fx_rep_premade_palette,fx_rep_premade_palette_preview(0):.
 #@gui:_=note("This filter creates palettes. Credits are given below. "), _=separator()
 #@gui:Palette=choice(10,"Black & White-{2}","Red-Green-Blue-{3}","Black with Red-Green-Blue-{4}","Black & White with Red-Green-Blue-{5}","Cyan-Magenta-Yellow-{3}","Cyan-Magenta-Yellow-Black-{4}","White-Cyan-Magenta-Yellow-Black-{5}","Red-Green-Blue with Cyan-Magenta-Yellow-{6}","1-Bit RGB-{8}","Aurora-{256}","Zenit-241","Game Builder Garage: Texture-Sprite Editor Palette-{117}","Duel-{256}","Hocus Pocus Palette-{256}","PLAYPAL-{249}","Sonic Robo Blast 2-{256}","Uzebox-{256}","Andrew Kensler - 16","Andrew Kensler - 32","Andrew Kensler - 54","AAP-Micro 12","AAP-16","AAP-64","AAP-RadiantPLUS-{96}","AAP-SPLENDOR128","AAP-DGA16","Cheerful-32","DB8","DB16","DB32","DB-ISO22","DimWiddy 17","DimWiddy 23","Endesga-4","Endesga-8","Endesga-16","Endesga-32","Endesga-36","Endesga-64","Famicube-{64}","Juicy-32","Juicy-56","XAIUE-22","15P-DX","20P-DX","24P-DX","Cabana-64","Fantasy 16","Fantasy 24","Tranquil Fantasy 23","Tranquility Plus 39","Faraway 48","Fleja Master Palette-{33}","Koni32","Linear Color Palette Basic-{31}","LEGO colors-{43}","Lego Colours 2021-{40}","Vines Flexible Linear Ramps-{38}","Arcade Standard 29","ARQ16","Atom-8","BLK 36","BLK-NEO-{46}","Broken Facility-{40}","Bubblegum-16","CPC BOY-{32}","Cade 15","Calder 8-{11}","CD-BAC-{16}","CG Arne-{16}","DinoKnight 16","||||-22","FZT Ethereal 16","Indecision-{17}","Island Joy 16","Journey-{64}","Shallowmarsh26","Lago Nenufar &#40;Lake Water Lily&#41;-{19}","Juicy 17","ChocolateGanache-{96}","Bright Winter 1-{74}","Bright Winter 2-{83}","Kawaii16","0xdb-01-{17}","GZXP-{11}","Chromatic16","Piet Coding Language-{20}","Matrix-{96}","Material Design-{96}","Rainbow-{88}","Rainbow-{96}","SCRJ-XXXVI-{36}","Pxls Default-{32}","Lospec500-{42}","Moderna-{24}","Oak21","Nature's Embrace 55","RBYPGO-{94}","New Worlds 46","Nauris-16","Dynamite-{40}","Interstate 28","Downgraded 32","Pear 36","Pineapple 32","Peachy Pop 16","Resurrect 32","Rosy 42","SLSO-CLR17","Softy 15","SPEC12","The Roarin 80's","Starmancer-{52}","SuperFuture25","SUNSHINE 35","Sweetie 16","Calm 48","Optimism-{32}","Taffy 16","Todayland Palette V2-{25}","TriRampo-{12}","r|place 2022-{32}","Tropical Cone 24","Vivid-17","SHIDO50+-{72}","Intacto14","Itatsi-{23}","ENOS16","Grixel Grotto-{16}","Superb 8","Undertones-17","Tango-{28}","Cheese Palette-{28}","Equpix 15","Zughy 32","Voodo34","Franzston 30","Night 16","Star 29","Star 34","Still-Life-{14}","SimpleJPC-16","Acid 15","Battery 24","Clumpy 18","Cthulhu-{16}","Crimso 11-{16}","Copper-Tech-{16}","DRZ15A","Eggy 15","Europa 16","GreyT-bit-{8}","Jewel-{15}","Polar 11","Sheltzy 32","Wyrm 24","Yume Nikki-{24}","Rube-Goldberg-{9}","BoomBoom-{7}","Generic-8","Crayolablind-{9}","FunkyFuture8","The Golden Wall Palette-{7}","Matriax8c","NT1H-{26}","JerryPie 22","Nineties Nine-{9}","On70-{35}","ANB16","Retrocal-8","Punolit-{21}","Luap 40","Autum Villan 6","Autum 15","Autum 15 [Yellow]","Galaxy Flame-{16}","Cretaceous-16","Antiquity16","Mushroom-{14}","Aerugo-{32}","Hotel Paintings 6","Nopal-12","Brightness GPY-{3}","Blessing-{5}","Fairydust 8","Vanilla MilkShake-{16}","Fuzzy Four-{4}","Fairy Tales-{8}","Naji 16","Easter Island-{16}","Pastel and Darks 58 Palette","17 Pastels","NOSTALGIA15","Ocaso-{17}","Oh Hell&#44; Pastel-{15}","Pollen-8","KULE-16","Hydrangea 11","Fluffy8","ST 8 R&B Remake","Neon Space-{10}","Cyclope6","Sy17","Syz15","TUI-15","Cave-{8}","Psygnosia-{16}","MarshMellow32","Lost Century 24","Finlal 11","Industrial Factory 16","Murder Mystery 16","Fate & Destiny 12","Vinik 24","YKB-22","Halloween-{7}","Graveyard-21","Steam Lords-{16}","Frostical-{18}","DeuteroSpill-{9}","Cool Bone 7","Muted Ally 6","EPHEMERA-{12}","Ink-{5}","Violet Dreams-{8}","Tinyfolks-{5}","Old Gold 7","Rosemoss-8","AAP-RadiantXV-{15}","AAP-Majesty XVII-{17}","Dead Weight-8","Mojave20","Petite-8","Petite-8 Afterdark","XAIUE-Radiant-{22}","Daruda 22","Firestorm-{9}","Borkfest-{8}","Spicy 07","Rust-6","Apricot-{6}","SuperNova 7","Pastry-{5}","Sandy 06","Illumination-{5}","NYX8","Dream Haze 8","OIL6","Regal10","Soft Demon 7","SGM-Palette 2-{17}","Midnight ablaze-{7}","Black Cherry-{5}","Sunset Red-{5}","INKPINK-{6}","Brash Pink-{5}","Pink Neon Sign 6","Enchanted Purple-{12}","Arch-{11}","Spacey Easter-{17}","Fornax Void I-{254}","Fornax Void II-{128}","Pixelwave-{12}","S1-6","Berry Nebula-{8}","ABYSS-9","Moonlight 15","Moonlit-39","H2O-{10}","Magic Waters 9","Bluem0ld-{4}","Moss-{5}","DEEP MAZE-{7}","Toxic Slime-{5}","Lush Green-{6}","Tsunami-{5}","Cryptic Ocean-{6}","Marsh Madness-{5}","OXYD-{8}","Pink&Green-{8}","Walking in the Woods 8","Paper 8","Sahara Pastell-{7}","Sunflower Painting 7","Art Hoe Aesthetic 7","Sky5-{7}","Ocean Glass-{8}","RoyalGuard-{6}","Eulbink-{7}","Winter Wonderland-{8}","Moon Squid 7","Stratus-{5}","Arctic Dust-{5}","CL8UDS","Lilac Skies 5","Sea of Fire-{6}","Autochrome 3","Autochrome 5","GB Default 1-{4}","GB Default 2-{4}","GB Andrade-{4}","GB Blue Seni-{4}","GB Blackzone-{4}","GB Suburb-{4}","GB Crimson-{4}","GB Didi-{4}","GB Dirty-{4}","GB Arne-{4}","GB Easy-{4}","GB Forest-{4}","GB Harsh Green-{4}","GB Light Green-{4}","GB Nostalgia-{4}","GB Platinum-{4}","GB Kirokaze-{4}","GB Cyber-{4}","GB Wish-{4}","GB Grapefruit-{4}","GB Ice Cream-{4}","GB Red_Blue-{4}","Gold GB-{4}","GB Chocolate-{4}","GB Gray-{4}","GB Spacehaze-{4}","GB Purple Dawn-{4}","Moon Crystal-{4}","ARNE4","Autumn Chill-{4}","CherryMelon-{4}","HallowPumpkin-{4}","Hollow-{4}","Lavender4","MAW-{4}","Voltage Warning-{4}","Tritanopia-{5}","Rabbit 7","Atari 8-Bit Series - GTIA-{256}","Atari 2600 NTSC-{127}","Atari 2600 PAL-{104}","Atari 2600 SECAM-{8}","Atari 7800 M.E.S.S-{256}","Atari 7800-{256}","Amstrad CPC-{27}","Apple II-{15}","CGA-{16}","CGA Mode 0 [Low]-{4}","CGA Mode 0 [High]-{4}","CGA Mode 1 [Low]-{4}","CGA Mode 1 [High]-{4}","CGA Mode 2 [Low]-{4}","CGA Mode 2 [High]-{4}","Commodore 64 - Pepto-{16}","Commodore 64 - Colodore-{16}","Commodore VIC-20-{16}","Colecovision-{15}","Japanese Machine Palette-{16}","Macintosh II-{16}","Macintosh 8-Bit System Palette-{256}","MSX-{15}","NES-{55}","PICO-8-{16}","RISC OS-{16}","SAM Coupe-{128}","Thomson MO5-{16}","TRS-80 Color Computer Palette-{4}","Virtual Boy interpreted-{4}","VGA-{244}","Win 95-{256}","ZX Spectrum-{15}","GNOME 32","Electronic Crayon 22","Chip16","Deluxe Paint-{222}","FlatUI-{20}","MakeCode Arcade Palette-{15}","Oekaki-{20}","Legacy Paint-{16}","XP Paint-{28}","Vista Paint-{28}","Piet Palette-{5}","Japanese Woodblock Palette-{12}","Human Faces-{94}","HSV Palette-{96}","ST24 Christmas","Reds-{24}")
 #@gui:X-Position=choice(1,"Left","Middle","Right")
@@ -29549,7 +29567,7 @@ fx_emboss_relief_preview: gui_split_preview "fx_emboss_relief ${1-7}",${-3--1}
 #@gui:Palette Width=int(16,1,256)
 #@gui:Palette Scaling=int(12,1,32)
 #@gui:Alternating Flips=bool(0)
-#@gui:Palette Rotation=choice(2,"180","90","0,"-90")
+#@gui:Palette Rotation=choice(2,"180","90","0","-90")
 #@gui:Mirror X-Axis Palette=bool(0)
 #@gui:Mirror Y-Axis Palette=bool(0)
 #@gui:Blend Palette to Image(s)?=bool(1)
@@ -29557,9 +29575,12 @@ fx_emboss_relief_preview: gui_split_preview "fx_emboss_relief ${1-7}",${-3--1}
 #@gui:Output Location=folder()
 #@gui:File Name=text("color_harmonies")
 #@gui:Format=choice(0,"GIMP Palette - .gpl","Paint.NET Palette - .txt","JASC-PAL - .pal")
-#@gui:Message=_text("Available for Export!")
-#@gui:Export=button()
-#@gui:Palette=choice(0,"Black & White-{2}","Red-Green-Blue-{3}","Black with Red-Green-Blue-{4}","Black & White with Red-Green-Blue-{5}","Cyan-Magenta-Yellow-{3}","Cyan-Magenta-Yellow-Black-{4}","White-Cyan-Magenta-Yellow-Black-{5}","Red-Green-Blue with Cyan-Magenta-Yellow-{6}","1-Bit RGB-{8}","Aurora-{256}","Zenit-241","Game Builder Garage: Texture-Sprite Editor Palette-{117}","Duel-{256}","Hocus Pocus Palette-{256}","PLAYPAL-{249}","Sonic Robo Blast 2-{256}","Uzebox-{256}","Andrew Kensler - 16","Andrew Kensler - 32","Andrew Kensler - 54","AAP-Micro 12","AAP-16","AAP-64","AAP-RadiantPLUS-{96}","AAP-SPLENDOR128","AAP-DGA16","Cheerful-32","DB8","DB16","DB32","DB-ISO22","DimWiddy 17","DimWiddy 23","Endesga-4","Endesga-8","Endesga-16","Endesga-32","Endesga-36","Endesga-64","Famicube-{64}","Juicy-32","Juicy-56","XAIUE-22","15P-DX","20P-DX","24P-DX","Cabana-64","Fantasy 16","Fantasy 24","Tranquil Fantasy 23","Tranquility Plus 39","Faraway 48","Fleja Master Palette-{33}","Koni32","Linear Color Palette Basic-{31}","LEGO colors-{43}","Lego Colours 2021-{40}","Vines Flexible Linear Ramps-{38}","Arcade Standard 29","ARQ16","Atom-8","BLK 36","BLK-NEO-{46}","Broken Facility-{40}","Bubblegum-16","CPC BOY-{32}","Cade 15","Calder 8-{11}","CD-BAC-{16}","CG Arne-{16}","DinoKnight 16","||||-22","FZT Ethereal 16","Indecision-{17}","Island Joy 16","Journey-{64}","Shallowmarsh26","Lago Nenufar &#40;Lake Water Lily&#41;-{19}","Juicy 17","ChocolateGanache-{96}","Bright Winter 1-{74}","Bright Winter 2-{83}","Kawaii16","0xdb-01-{17}","GZXP-{11}","Chromatic16","Piet Coding Language-{20}","Matrix-{96}","Material Design-{96}","Rainbow-{88}","Rainbow-{96}","SCRJ-XXXVI-{36}","Pxls Default-{32}","Lospec500-{42}","Moderna-{24}","Oak21","Nature's Embrace 55","RBYPGO-{94}","New Worlds 46","Nauris-16","Dynamite-{40}","Interstate 28","Downgraded 32","Pear 36","Pineapple 32","Peachy Pop 16","Resurrect 32","Rosy 42","SLSO-CLR17","Softy 15","SPEC12","The Roarin 80's","Starmancer-{52}","SuperFuture25","SUNSHINE 35","Sweetie 16","Calm 48","Optimism-{32}","Taffy 16","Todayland Palette V2-{25}","TriRampo-{12}","r|place 2022-{32}","Tropical Cone 24","Vivid-17","SHIDO50+-{72}","Intacto14","Itatsi-{23}","ENOS16","Grixel Grotto-{16}","Superb 8","Undertones-17","Tango-{28}","Cheese Palette-{28}","Equpix 15","Zughy 32","Voodo34","Franzston 30","Night 16","Star 29","Star 34","Still-Life-{14}","SimpleJPC-16","Acid 15","Battery 24","Clumpy 18","Cthulhu-{16}","Crimso 11-{16}","Copper-Tech-{16}","DRZ15A","Eggy 15","Europa 16","GreyT-bit-{8}","Jewel-{15}","Polar 11","Sheltzy 32","Wyrm 24","Yume Nikki-{24}","Rube-Goldberg-{9}","BoomBoom-{7}","Generic-8","Crayolablind-{9}","FunkyFuture8","The Golden Wall Palette-{7}","Matriax8c","NT1H-{26}","JerryPie 22","Nineties Nine-{9}","On70-{35}","ANB16","Retrocal-8","Punolit-{21}","Luap 40","Autum Villan 6","Autum 15","Autum 15 [Yellow]","Galaxy Flame-{16}","Cretaceous-16","Antiquity16","Mushroom-{14}","Aerugo-{32}","Hotel Paintings 6","Nopal-12","Brightness GPY-{3}","Blessing-{5}","Fairydust 8","Vanilla MilkShake-{16}","Fuzzy Four-{4}","Fairy Tales-{8}","Naji 16","Easter Island-{16}","Pastel and Darks 58 Palette","17 Pastels","NOSTALGIA15","Ocaso-{17}","Oh Hell&#44; Pastel-{15}","Pollen-8","KULE-16","Hydrangea 11","Fluffy8","ST 8 R&B Remake","Neon Space-{10}","Cyclope6","Sy17","Syz15","TUI-15","Cave-{8}","Psygnosia-{16}","MarshMellow32","Lost Century 24","Finlal 11","Industrial Factory 16","Murder Mystery 16","Fate & Destiny 12","Vinik 24","YKB-22","Halloween-{7}","Graveyard-21","Steam Lords-{16}","Frostical-{18}","DeuteroSpill-{9}","Cool Bone 7","Muted Ally 6","EPHEMERA-{12}","Ink-{5}","Violet Dreams-{8}","Tinyfolks-{5}","Old Gold 7","Rosemoss-8","AAP-RadiantXV-{15}","AAP-Majesty XVII-{17}","Dead Weight-8","Mojave20","Petite-8","Petite-8 Afterdark","XAIUE-Radiant-{22}","Daruda 22","Firestorm-{9}","Borkfest-{8}","Spicy 07","Rust-6","Apricot-{6}","SuperNova 7","Pastry-{5}","Sandy 06","Illumination-{5}","NYX8","Dream Haze 8","OIL6","Regal10","Soft Demon 7","SGM-Palette 2-{17}","Midnight ablaze-{7}","Black Cherry-{5}","Sunset Red-{5}","INKPINK-{6}","Brash Pink-{5}","Pink Neon Sign 6","Enchanted Purple-{12}","Arch-{11}","Spacey Easter-{17}","Fornax Void I-{254}","Fornax Void II-{128}","Pixelwave-{12}","S1-6","Berry Nebula-{8}","ABYSS-9","Moonlight 15","Moonlit-39","H2O-{10}","Magic Waters 9","Bluem0ld-{4}","Moss-{5}","DEEP MAZE-{7}","Toxic Slime-{5}","Lush Green-{6}","Tsunami-{5}","Cryptic Ocean-{6}","Marsh Madness-{5}","OXYD-{8}","Pink&Green-{8}","Walking in the Woods 8","Paper 8","Sahara Pastell-{7}","Sunflower Painting 7","Art Hoe Aesthetic 7","Sky5-{7}","Ocean Glass-{8}","RoyalGuard-{6}","Eulbink-{7}","Winter Wonderland-{8}","Moon Squid 7","Stratus-{5}","Arctic Dust-{5}","CL8UDS","Lilac Skies 5","Sea of Fire-{6}","Autochrome 3","Autochrome 5","GB Default 1-{4}","GB Default 2-{4}","GB Andrade-{4}","GB Blue Seni-{4}","GB Blackzone-{4}","GB Suburb-{4}","GB Crimson-{4}","GB Didi-{4}","GB Dirty-{4}","GB Arne-{4}","GB Easy-{4}","GB Forest-{4}","GB Harsh Green-{4}","GB Light Green-{4}","GB Nostalgia-{4}","GB Platinum-{4}","GB Kirokaze-{4}","GB Cyber-{4}","GB Wish-{4}","GB Grapefruit-{4}","GB Ice Cream-{4}","GB Red_Blue-{4}","Gold GB-{4}","GB Chocolate-{4}","GB Gray-{4}","GB Spacehaze-{4}","GB Purple Dawn-{4}","Moon Crystal-{4}","ARNE4","Autumn Chill-{4}","CherryMelon-{4}","HallowPumpkin-{4}","Hollow-{4}","Lavender4","MAW-{4}","Voltage Warning-{4}","Tritanopia-{5}","Rabbit 7","Atari 8-Bit Series - GTIA-{256}","Atari 2600 NTSC-{127}","Atari 2600 PAL-{104}","Atari 2600 SECAM-{8}","Atari 7800 M.E.S.S-{256}","Atari 7800-{256}","Amstrad CPC-{27}","Apple II-{15}","CGA-{16}","CGA Mode 0 [Low]-{4}","CGA Mode 0 [High]-{4}","CGA Mode 1 [Low]-{4}","CGA Mode 1 [High]-{4}","CGA Mode 2 [Low]-{4}","CGA Mode 2 [High]-{4}","Commodore 64 - Pepto-{16}","Commodore 64 - Colodore-{16}","Commodore VIC-20-{16}","Colecovision-{15}","Japanese Machine Palette-{16}","Macintosh II-{16}","Macintosh 8-Bit System Palette-{256}","MSX-{15}","NES-{55}","PICO-8-{16}","RISC OS-{16}","SAM Coupe-{128}","Thomson MO5-{16}","TRS-80 Color Computer Palette-{4}","Virtual Boy interpreted-{4}","VGA-{244}","Win 95-{256}","ZX Spectrum-{15}","GNOME 32","Electronic Crayon 22","Chip16","Deluxe Paint-{222}","FlatUI-{20}","MakeCode Arcade Palette-{15}","Oekaki-{20}","Legacy Paint-{16}","XP Paint-{28}","Vista Paint-{28}","Piet Palette-{5}","Japanese Woodblock Palette-{12}","Human Faces-{94}","HSV Palette-{96}","ST24 Christmas","Reds-{24}")_0
+#@gui:Export Palette=button()
+#@gui:_=separator(),_=note("<b>Messages for Export</b>")
+#@gui:Message 1=_text("Available for Export!")
+#@gui:Message 2=_text("")
+#@gui:Message 3=_text("")
+#@gui:Old Palette=value("0")
 #@gui:_=separator(),_=note{"<b>Palette CLI Information</b>\n\n\
 # <i>Main Source of Palettes - </i><a href=\"https://lospec.com/palette-list\"> LoSpec Palette List</a>\n\n\
 # Palette Number -- pal number_id = pal name_id -- Full Palette Name by Author[if mentioned]\n\n\
@@ -29948,14 +29969,21 @@ fx_emboss_relief_preview: gui_split_preview "fx_emboss_relief ${1-7}",${-3--1}
 # 383 -- +pal 382 = +pal hsv -- HSV Palette by MadJik\n\
 # 384 -- +pal 383 = +pal christmas -- ST24 Christmas by Skiller Thomson\n\
 # 385 -- +pal 384 = +pal ladybug_reds -- Reds by Ladybug"}
-#@gui:_=separator(),_=note("<small>Author: <i>Reptorian</i> Latest update: <i>2023/9/11</i>.</small>")
-fx_rep_premade_palette: skip "${11=}"
+#@gui:_=separator(),_=note("<small>Author: <i>Reptorian</i> Latest update: <i>2026/11/30</i>.</small>")
+__fx_rep_premade_palette:
+skip "${11=}","${12=}","${15=}","${16=}","${17=}"
 
 xpos,ypos,split_width,scaling,flip_row,rotation_angle,mir_x,mir_y,pal_to_img={$2/2}~,{$3/2}~,${4-6},{((3-$7)-1)*(90*(($8!=$9)?-1:1))},${8-9},$10
 
-+pal $1
+if $pal_to_img
+	foreach { if s&1 to_rgb else to_rgba fi }
+fi
 
-to_rgba
++pal $1
++store. pal
+to_rgba.
+length_of_pal={whd#-1}
+pal_name={-1,n}
 
 local[-1] {
 	s x,-$split_width
@@ -29968,48 +29996,71 @@ if $mir_x mirror. x fi
 if $mir_y mirror. y fi
 rs. {w*$scaling},,1
 
-split_opacity. to_rgba..
-store[-2,-1] palette_img
++channels. 3
 
-foreach {
-	if !$pal_to_img {w},{h},1,100% rm.. fi
-	$palette_img
-	j[-3] [-2],$xpos,$ypos,0,0,1,[-1],255
-	rm[-2,-1]
-}
+if !$pal_to_img
+	foreach[0--3] { 100%,100%,1,3,[128,128,128] rm.. }
+fi
 
-fx_rep_premade_palette_preview: skip "${11=}"
-fx_rep_premade_palette ${1-10}
-message_out,act_exp="Available for Export!",$15
+j[0--3] [-2],$xpos,$ypos,0,0,1,[-1],255
+rm[-2,-1]
+fx_rep_premade_palette_preview:
+skip "${11=}","${12=}","${15=}","${16=}","${17=}"
+
+__fx_rep_premade_palette ${1-10}
+
 format_choice=${arg0\ $13,gpl,pdn_pal,jasc}
-use_pdn:=['$format_choice']==['pdn_pal']
-enable_export=2
-
-+pal $1
+pdn_mode={same('$format_choice','pdn',3)}
+pal_exportable={$pdn_mode?isint($length_of_pal,1,96):1}
 
 if $1!=$-1
-	output_name={-1,n}
+	output_name={:$pal_name}
 else
 	output_name="$12"
 fi
 
+rep_correct_exp_nm 0,{:$output_name}
+std_output=${}
+is_name_exportable={!same('$std_output',_'#',1)}
+is_exportable={$pal_exportable&&$is_name_exportable}
 
-rep_correct_exp_nm {:$output_name}
-new_out=${}
-
-if $act_exp
-
-	rep_output_$format_choice. "$11"/$new_out
-
-	if $use_pdn
-		if whd#-1>96 message_out="Export failed! 96 or less color only for PDN Palette." fi
-	else message_out="Successfully Exported!"
+if $is_exportable
+	if $14
+		$pal
+		rep_output_$format_choice. "$11"/$new_out
+		rm.
+		message_1="Successfully Exported!"
+	else
+		message_1="Available for Export!"
 	fi
 
-elif $use_pdn&&whd#-1>96
-	enable_export=1
-	message_out="96 Colors Restriction Exceeded! Disabled Export!"
+	message_2,message_3=
+	n_message=1
+else
+	message_1="Export disabled! Issues below!"
+	n_message,message_3=2,
+
+	if $pdn_mode&&!$pal_exportable
+		message_2="Palette Color Count exceeds 96 colors!"
+		if !$is_name_exportable n_message+=1 fi
+	fi
+
+	if !$is_name_exportable
+		if same('$std_output','#exc_out_len')
+			message_$n_message="Specified (Truncated) Palette Name exceeds 255 characters!"
+		elif same('$std_output','#reserved_nm')
+			message_$n_message="Windows Reserved Name is not allowed to be exported!"
+		elif same('$std_output','#null_trunc_name')
+			message_$n_message="Truncated palette name is null!"
+		else
+			error "Missing STDOUT error message" # Should never happen
+		fi
+
+		std_output={:$output_name}
+	fi
 fi
+
+is_exportable+=1
 
 u "{$1}"\
   "{$2}"\
@@ -30022,12 +30073,13 @@ u "{$1}"\
   "{$9}"\
   "{$10}"\
   "{$11}"\
-  "{"$new_out"}"\
+  "{"$std_output"}"\
   "{$13}"\
-  "{"$message_out"}"\
-  "{0}_"$enable_export\
+  "{0}_"$is_exportable\
+  "{"$message_1"}"\
+  "{"$message_2"}_"{$n_message>=2?2}\
+  "{"$message_3"}_"{$n_message==3?2}\
   "{$1}"
-
 #@gui Transfer Color [Reduced Colors]:fx_rep_transfer_color_reduced,fx_rep_transfer_color_reduced_preview(0)*
 #@gui:_=separator(),_=note("<b>Preliminary Setup</b>")
 #@gui:Style of Dithering=choice(0,"Indexing","Ordered")
