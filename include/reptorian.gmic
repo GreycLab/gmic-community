@@ -8283,42 +8283,57 @@ if $alpha_mode==2&&!$contain_alpha
 else
 	crop[-1] 0,{$number_of_colors-1}
 fi
-#@cli rep_correct_exp_nm: err_out={ 0=stdout | 1=stderr },string
-#@cli : Return corrected file name for exporting files.
+#@cli rep_correct_exp_nm: _err_out={ 0=stdout | 1=stderr },string
+#@cli : Sanitize 'string' for use as a file name.
+#@cli :
+#@cli : Corrections applied:
+#@cli : - Remove control characters and any of: ' " # < > : / \ ? * |
+#@cli : - Before the first dot: remove leading and trailing spaces, and collapse repeated spaces.
+#@cli : - After the first dot: remove all spaces, collapse repeated dots, and convert to lowercase.
+#@cli : - Remove a trailing dot.
+#@cli : (A dot at the start of the name does not count as the first dot.)
+#@cli :
+#@cli : Invalid results:
+#@cli : - '#null_trunc_name': Nothing usable remains after correction.
+#@cli : - '#reserved_nm': Name before the first dot is reserved by Windows
+#@cli :   (CON, PRN, AUX, NUL, COM0-9, LPT0-9, CLOCK$, CONIN$, CONOUT$; any case).
+#@cli : - '#exc_out_len': Corrected name is longer than 255 bytes.
+#@cli :
 #@cli : Note: ${2--1} is treated as a single argument.
+#@cli : Default values: '_err_out=1'
 rep_correct_exp_nm:
 skip ${1=1}
 
 u {`"
 	const std_mode=$1;
-    export_name='"{:"${2--1}"}"';
-    std=vector256();
+	export_name='"{:"${2--1}"}"';
+	std=vector256();
 
-    const _dot=_'.';
-    const __=_' ';
-    const size_exp_nm=size(export_name);
+	const _dot=_'.';
+	const __=_' ';
+	const size_exp_nm=size(export_name);
 
-    pos_char=-1;
-    df=write=0;
-    dp=length_of_export_name=size_exp_nm;
-    sd=1;
+	pos_char=-1;
+	df=write=0;
+	dp=length_of_export_name=size_exp_nm;
+	sd=1;
 
-    while(++pos_char<size_exp_nm,
-        cur_char=export_name[pos_char];
+	while(++pos_char<size_exp_nm,
+		cur_char=export_name[pos_char];
 
-        if(!df&&write&&cur_char==_dot,
-            df=1;
-            dp=write;
-        );
+		if(!df&&write&&cur_char==_dot,
+			df=1;
+			dp=write;
+		);
 
-        if(!(isint(cur_char,0x00,0x1f)||isin(cur_char,"{'\"#<>:/?*|"\\"'}")||((df||sd)&&cur_char==__)),
-            if(write!=pos_char,export_name[write]=cur_char;);
-            ++write;
-            sd=cur_char==__;
-        ,--length_of_export_name;);
-    );
+		if(!(isint(cur_char,0x00,0x1f)||isin(cur_char,"{'\"#<>:/?*|"\\"'}")||((df||sd)&&cur_char==__)),
+			if(write!=pos_char,export_name[write]=cur_char;);
+			++write;
+			sd=cur_char==__;
+		,--length_of_export_name;);
+	);
 
-    if(!df,dp=length_of_export_name;);
+	if(!df,dp=length_of_export_name;);
 
     !dp?(
 		if(std_mode,run('error null_trunc_name'););
