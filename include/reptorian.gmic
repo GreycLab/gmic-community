@@ -2152,6 +2152,265 @@ foreach {
 
 	a[-2,-1] c
 }
+#@cli rep_imgs2bcs_col: cs_0={ 0=gray | 1=gray_a | 2=rgb | 3=(rgba/cmyk) | 4=cmyka },...
+#@cli : Replace all images with copies converted to each of the specified color spaces.
+#@cli :
+#@cli : The output is made of one group per argument, in argument order. Each group contains
+#@cli : every input image converted to that color space, in input order.
+#@cli : N input images and K arguments give N*K output images.
+#@cli :
+#@cli : From 1 to 5 color spaces can be specified, each one at most once.
+#@cli : Prefix the first argument with '-' (including '-0') to enable CMYK mode,
+#@cli : where '3' means CMYK instead of RGBA (for all arguments).
+#@cli :
+#@cli : Note: Input images must have 1 to 5 channels.
+#@cli : Note: A 4-channel input is always read as RGBA, even in CMYK mode.
+#@cli : To use CMYK inputs, first convert them to CMYKA by running this on those images only:
+#@cli : 'foreach { if s==4 100%,100%,100%,1,255 a c fi }'
+rep_imgs2bcs_col:
+check V=abs([$*]);isint($1,-4,4)&&same(isint(V,0,4),1)&&max(histogram(V,5,0,4))==1&&$#<6
+
+old_status=${}
+
+eval "
+	V=expr('s#x',l);
+	if(!same(isint(V,1,5),1),
+		run('error same(isint(expr(\'s#x\',l),1,5),1)==F');
+	);
+	same(V,V[0]);
+	"
+
+is_all_imgs_sss,F,use_cmyk_mode:=${},l-1,(('$1')[0])==(_'-')
+
+if $is_all_imgs_sss
+	eval "
+		const gap=l-1;
+		const use_cmyk_mode=$use_cmyk_mode;
+		const S=s#0;
+
+		ind0=0;
+		ind1=gap;
+
+		Sc=[$*];
+		Sc[0]=abs(Sc[0]);
+		++Sc;
+
+		found_same=0;
+
+		if(use_cmyk_mode
+		,img2mode='+rep_img2cmyk';
+		,img2mode='+rep_img2rgba';
+		);
+
+		repeat(size(Sc),p,
+			q=Sc[p];
+
+			if(q==S&&!(use_cmyk_mode&&q==4),
+				new_ind0=(p+1)*l;
+				run('move[',ind0,'-',ind1,'] ',new_ind0);
+				ind0=new_ind0-l;
+				ind1=ind0+gap;
+				found_same=1;
+				continue();
+			);
+
+			q==1?(
+				run('+rep_img2gray[',ind0,'-',ind1,']');
+			):
+			q==2?(
+				run('+rep_img2graya[',ind0,'-',ind1,']');
+			):
+			q==3?(
+				run('+rep_img2rgb[',ind0,'-',ind1,']');
+			):
+			q==4?(
+				run(img2mode,'[',ind0,'-',ind1,']');
+			):
+			q==5?(
+				run('+rep_img2cmyka[',ind0,'-',ind1,']');
+			);
+		);
+
+		found_same;"
+
+	if !${}
+		rm[0-$F]
+	fi
+
+else
+	eval "
+		const use_cmyk_mode=$use_cmyk_mode;
+
+		if(use_cmyk_mode
+		,img2mode='rep_img2cmyk';
+		,img2mode='rep_img2rgba';
+		);
+
+		Sc=[$*];
+		Sc[0]=abs(Sc[0]);
+		++Sc;
+
+		use_move=move_pos=vector(#l);
+		p=0;
+		while(++p<size(Sc),
+			S=Sc[p];
+			repeat(l,q,
+				s=s#q;
+				s==S&&!(use_cmyk_mode&&s==4)?(
+					move_pos[q]=l();
+					use_move[q]=1;
+				):(
+					S==1?(
+						run('+rep_img2gray[',q,']');
+					):
+					S==2?(
+						run('+rep_img2graya[',q,']');
+					):
+					S==3?(
+						run('+rep_img2rgb[',q,']');
+					):
+					S==4?(
+						run('+',img2mode,'[',q,']');
+					):
+					S==5?(
+						run('+rep_img2cmyka[',q,']');
+					);
+				);
+			);
+		);
+
+		S=Sc[0];
+		p=l;
+		while(p--,
+			q=p;
+			s=s(#p);
+			if(use_move[p],
+				run('mv[',p,'] ',move_pos[p]);
+				q=move_pos[p]-1;
+			);
+			if(s!=S||(use_cmyk_mode&&s==4),
+				use_move[p]?(
+					S==1?(
+						run('+rep_img2gray[',q,']');
+					):
+					S==2?(
+						run('+rep_img2graya[',q,']');
+					):
+					S==3?(
+						run('+rep_img2rgb[',q,']');
+					):
+					S==4?(
+						run('+',img2mode,'[',q,']');
+					):
+					S==5?(
+						run('+rep_img2cmyka[',q,']');
+					);
+					run('mv[-1] ',p);
+				):(
+					S==1?(
+						run('rep_img2gray[',p,']');
+					):
+					S==2?(
+						run('rep_img2graya[',p,']');
+					):
+					S==3?(
+						run('rep_img2rgb[',p,']');
+					):
+					S==4?(
+						run(img2mode,'[',p,']');
+					):
+					S==5?(
+						run('rep_img2cmyka[',p,']');
+					);
+				);
+			);
+		);
+		"
+fi
+
+u $old_status
+#@cli rep_img2gray: _is_cmyk_mode
+#@cli : Convert image(s) to RGBA space.
+rep_img2gray:
+foreach {
+	if !s||s>5||s==1
+		continue
+	fi
+
+	if s==5
+		s c,-3 rm. cmyk2rgb rgb2gray
+	else
+		to_gray
+	fi
+}
+#@cli rep_img2graya: _is_cmyk_mode
+#@cli : Convert image(s) to RGBA space.
+rep_img2graya:
+foreach {
+	if !s||s>5||s==2
+		continue
+	fi
+
+	if s==5
+		s c,-3 cmyk2rgb.. rgb2gray.. a c
+	else
+		to_graya
+	fi
+}
+#@cli rep_img2rgb:
+#@cli : Convert image(s) to RGBA space.
+rep_img2rgb:
+foreach {
+	if !s||s>5||s==3
+		continue
+	fi
+
+	if s==5
+		s c,-3 k.. cmyk2rgb
+	else
+		to_rgb
+	fi
+}
+#@cli rep_img2rgba:
+#@cli : Convert image(s) to RGBA space.
+rep_img2rgba:
+foreach {
+	if !s||s>5||s==4
+		continue
+	fi
+
+	if s==5
+		s c,-3 cmyk2rgb.. a c
+	else to_rgba
+	fi
+}
+#@cli rep_img2cmyka:
+#@cli : Convert image(s) to CMYKA space.
+rep_img2cmyka:
+foreach {
+	if !s||s>4||s==5
+		continue
+	fi
+
+	if s<3 s c,-1 r[0] 100%,100%,100%,4,0,0,0,0,0,1 negate[0] 255 a c
+	elif s<5 s c,-3 rgb2cmyk[0] a c
+	fi
+
+	if s==4 100%,100%,100%,1,255 a c fi
+}
+#@cli rep_img2cmyk:
+#@cli : Convert image(s) to CMYK space.
+rep_img2cmyk:
+foreach {
+	if !s||s>5
+		continue
+	fi
+
+	if s<3 s c,-1 k[0] r[0] 100%,100%,100%,4,0,0,0,0,0,1
+	elif s<5 s c,-3 rgb2cmyk[0] k[0]
+	else channels 0,3
+	fi
+}
 #@cli rep_ls: start_num,end_num,_size_of_array,_repeat
 #@cli : Return linear space sequence.
 #@cli : If '_size_of_array' <= 0, then it is automatically set to the distance between 'start_num' and 'end_num', plus 1.
@@ -23694,136 +23953,577 @@ if $3
  f.. i*i0#-1
  rm.
 fi
-#@cli rep_recc: eq. to 'rep_reverse_engineer_color_curves'.
-rep_recc: rep_reverse_engineer_color_curves $*
-#@cli rep_reverse_engineer_color_curves: _array_size>0
-#@cli : Automatically reverse engineer color curves. All images after [0] will be converted into color curve map while [0] is the reference image.
-#@cli : (eq. to 'rep_recc').
-#@cli : '_array_size' is used to define the depth of gradient map, if you're using float, then you need to scale image to something higher than 256. If array size is not inserted, then this filter will automatically find the array size.
-#@cli : Default values: '_array_size=n/a'
+#@cli rep_correct_exp_nm: err_out={ 0=stdout | 1=stderr },string
+#@cli : Return corrected file name for exporting files.
+#@cli : Note: ${2--1} is treated as a single argument.
+rep_correct_exp_nm:
+skip ${1=1}
+
+u {`"
+	const std_mode=$1;
+    export_name='"{:"${2--1}"}"';
+    std=vector256();
+
+    const _dot=_'.';
+    const __=_' ';
+    const size_exp_nm=size(export_name);
+
+    pos_char=-1;
+    df=write=0;
+    dp=length_of_export_name=size_exp_nm;
+    sd=1;
+
+    while(++pos_char<size_exp_nm,
+        cur_char=export_name[pos_char];
+
+        if(!df&&write&&cur_char==_dot,
+            df=1;
+            dp=write;
+        );
+
+        if(!(isint(cur_char,0x00,0x1f)||isin(cur_char,"{'\"#<>:/?*|"\\"'}")||((df||sd)&&cur_char==__)),
+            if(write!=pos_char,export_name[write]=cur_char;);
+            ++write;
+            sd=cur_char==__;
+        ,--length_of_export_name;);
+    );
+
+    if(!df,dp=length_of_export_name;);
+
+    !dp?(
+		if(std_mode,run('error null_trunc_name'););
+		copy(std,'#null_trunc_name');
+    ):(
+		if(export_name[dp-1]==__,
+			if(length_of_export_name>dp,
+				copy(export_name[dp-1],export_name[dp],length_of_export_name-dp,1,1);
+			);
+			--length_of_export_name;
+			--dp;
+		);
+
+		i_dp=dp+1;
+		if(i_dp<length_of_export_name,
+			pos_char=write=i_dp;
+			ext_end=length_of_export_name;
+			sp=1;
+
+			while(pos_char<ext_end,
+				cur_char=export_name[pos_char];
+
+				if(!(sp&&cur_char==_dot),
+					export_name[write]=lowercase(cur_char);
+					++write;
+				);
+
+				sp=cur_char==_dot;
+				++pos_char;
+			);
+
+			length_of_export_name=write;
+		);
+
+		isint(dp,3,7)?(
+			dp<5?(sn3=uppercase(export_name[0,3]);0;):
+			dp==6?(sn6=uppercase(export_name[0,6]);0;);
+			reserved=
+				dp==3?(isin(sn3,'CON','AUX','PRN','NUL')):
+				dp==4?(isin(sn3,'COM','LPT')&&isint(export_name[dp-1],_'0',_'9')):
+				dp==6?(isin(sn6,'CLOCK$','CONIN$')):
+				dp==7?(same(export_name,'CONOUT$',7,0)):
+				0;
+		):(reserved=0;);
+
+		reserved?(
+			if(std_mode,run('error reserved_nm'););
+			copy(std,'#reserved_nm');
+		):(
+			if(export_name[length_of_export_name-1]==_dot,--length_of_export_name);
+
+			if(length_of_export_name<size_exp_nm,export_name[length_of_export_name]=0;);
+
+			!length_of_export_name||(length_of_export_name<=2&&export_name[0]==_dot&&export_name[length_of_export_name-1]==_dot)?(
+				if(std_mode,run('error null_trunc_name'););
+				copy(std,'#null_trunc_name');
+			):(
+				length_of_export_name>0xff?(
+					if(std_mode,run('error exc_out_len'););
+					copy(std,'#exc_out_len');
+				):(
+					copy(std,export_name,length_of_export_name);
+				);
+			);
+		);
+	);
+
+    std;
+"`}
+#@cli rep_img2mapgrad: [ref_imgs],array_size>=2,val_a,val_b>val_a,alpha_value>0,_process_in_range_only={ 0=false | 1=true }
+#@cli : Replace selected images with gradient map(s) matching them to [ref_imgs].
+#@cli : One map is generated per (input image, reference image) pair.
+#@cli : Each map has size 'array_size' x 1, with as many channels as its reference image.
 #@cli :
+#@cli : Input images must be G or GA. All input and reference images must have the same width, height and depth.
+#@cli : Input alpha, divided by alpha_value and clamped to [0,1], is used as the sample weight.
+#@cli : Reference images can have any number of channels.
+#@cli :
+#@cli : Default values: 'process_in_range_only=1'.
 #@cli : Author: Reptorian.
-rep_reverse_engineer_color_curves:
-skip ${1=}
+rep_img2mapgrad:
+check "isint($2,2)&&
+       isfinite($2)&&
+       isfinite($3)&&
+       isfinite($4)&&
+       $3<$4&&
+       isfinite($5)&&
+       $5>0&&
+       isbool(${6=1})"
 
-if l<2 error n(imgs)>2==F fi
+# Every input image must have 1 (G) or 2 (GA) channels.
+check same(isint(expr('s#x',l),1,2),1)
 
-ww={w#0}
-hh={h#0}
-dd={d#0}
-ss={s#0}
+# num_imgs = number of input images. Then append the reference images.
+num_imgs=$!
+pass$1 1
 
-if narg($1)
-	if im#0<0 mv={abs(im#0)+abs($1)} -[0] {im#0}
-	else mv={abs($1)} fi
-else
-	if im#0<0 -[0] {im#0} fi
-	mv={iM#0}
+# num_imp_imgs = number of reference images.
+num_imp_imgs={l-$num_imgs}
+# init_img_s_var = nonzero if input spectra differ.
+# imp_img_s_var = nonzero if reference spectra differ.
+# init_img_0_alp = true if the first input has alpha (only used if input spectra match).
+init_img_s_var,imp_img_s_var,init_img_0_alp:=var(expr('s#x',$num_imgs)),var(expr('s#($num_imgs+x)',$num_imp_imgs)),s#0==2
+
+is_dimensions_valid={"
+	v=[w#0,h#0,d#0];
+	p=0;
+	dimension_valid=v[0];
+
+	if(dimension_valid,
+		# Compare width, height and depth of all remaining images against the first.
+		while(++p<l,
+			if(!same(v,[w#p,h#p,d#p]),
+				dimension_valid=0;
+				break();
+			);
+		);
+	);
+
+	# Store the index of the last image checked so the error can report it.
+	set('img_checked',p);
+	dimension_valid;
+"}
+
+if !$is_dimensions_valid
+	error inv_dim_det@[$img_checked]
 fi
 
-store[0] refimg
+# One pass (and one output) per (input image, reference image) pair.
+# offset_image = index of the offset/length table.
+# map_grad_img_idx_0 = index of the first output image.
+num_pass_imgs,offset_image,map_grad_img_idx_0:=$num_imp_imgs*$num_imgs,l+[0,1]
+# Table with one column per pass. Both channels start as the pass data size:
+# reference spectrum * array_size.
+$num_pass_imgs,1,1,2,s#($num_imgs+(x%$num_imp_imgs))*$2
+sh. 0
+# Total size needed to hold the data of all passes.
+size_vector={is#-1}
+# Turn channel 0 into the start offset of each pass. Channel 1 keeps the lengths.
+shift. 1,0,0
+cumulate. x
+rm.
 
-repeat $! {
-	img_id=$>
-	pos={$img_id+1}
-	if w#$img_id!=$ww||h#$img_id!=$hh||d#$img_id!=$dd||s#$img_id!=$ss error dims(#$pos)!=dims(ref) fi
+# Create the zero-filled output images: array_size wide, reference spectrum + 1.
+# The extra channel marks points to inpaint.
+p=$num_imgs
+repeat $num_pass_imgs {
+	$2,1,1,{s#$p+1}
+	p+=1
+	# Cycle back to the first reference image.
+	if $p==$offset_image
+		p=$num_imgs
+	fi
 }
+
+eval[0] "begin(
+		const process_in_range_only=$6;
+		const init_images_s_is_const=!$init_img_s_var;
+		const imp_img_s_is_const=!$imp_img_s_var;
+		const init_imgs=$num_imgs;
+		const alpha_value=$5;
+		const num_pass_imgs=$num_pass_imgs;
+		const num_imp_imgs=$num_imp_imgs;
+		# Index of the offset/length table.
+		const offset_img=$offset_image;
+		const length_offset_img=w#offset_img;
+		# Number of bins in each gradient map.
+		const color_arr_size=$2;
+		const last_idx=color_arr_size-1;
+		# Weight entries to skip when an input pixel is out of range.
+		const skip_step=num_imp_imgs*color_arr_size;
+
+		# If all inputs share a spectrum, decide once whether alpha is used.
+		if(init_images_s_is_const,
+			const init_img_0_alp=$init_img_0_alp;
+
+			if(!init_img_0_alp,
+				const val_to_add_into_alpha=1;
+			);
+		);
+
+		# Same idea for the reference spectrum.
+		if(imp_img_s_is_const,
+			const S=s#init_imgs;
+		);
+
+		# Gray value range mapped onto the gradient.
+		const min_val=$3;
+		const max_val=$4;
+		const diff=max_val-min_val;
+		const scale=last_idx/diff;
+
+		# Running weighted sums of colors (all passes, all channels, all bins).
+		info_vector=vector(#$size_vector);
+		# Running sums of weights (one per bin per pass).
+		alpha_vector=vector(#color_arr_size*num_pass_imgs);
+	);
+	# p = input image, q = pass index, alpha_offset = start of the pass weights.
+	p=q=alpha_offset=0;
+	do(
+		# Gray value of this pixel in input image p.
+		pos_from_gray=i(#p,x,y,z,0);
+
+		process_in_range_only?(
+			# Out of range: skip this input but keep the offsets in sync.
+			if(!inrange(pos_from_gray,min_val,max_val,1,1),
+				q+=num_imp_imgs;
+				alpha_offset+=skip_step;
+				continue();
+			);
+			# Bin that this gray value falls into.
+			pos_from_gray=round((pos_from_gray-min_val)*scale);
+		):(
+			# Otherwise clamp out-of-range values to the ends of the gradient.
+			pos_from_gray=cut(round((pos_from_gray-min_val)*scale),0,last_idx);
+		);
+
+		# Weight of this sample, taken from alpha when there is one.
+		init_images_s_is_const?(
+			if(init_img_0_alp,
+				val_to_add_into_alpha=cut(i(#p,x,y,z,1)/alpha_value,0,1);
+			);
+		):(
+			val_to_add_into_alpha=s#p==2?cut(i(#p,x,y,z,1)/alpha_value,0,1):1;
+		);
+
+		# Zero weight: nothing to accumulate, but keep the offsets in sync.
+		if(!val_to_add_into_alpha,
+			q+=num_imp_imgs;
+			alpha_offset+=skip_step;
+			continue();
+		);
+
+		img_ref_pos=init_imgs;
+
+		do(
+			# Start of the data for this pass.
+			insertion_pos=i[#offset_img,q];
+			if(!imp_img_s_is_const,
+				S=s#img_ref_pos;
+			);
+			# Accumulate the weighted reference color into its bin, channel by channel.
+			# The negative opacity makes the sums come out sign-flipped (fixed in end).
+			copy(info_vector[pos_from_gray+insertion_pos],i(#img_ref_pos,x,y,z,0),S,color_arr_size,whd,-val_to_add_into_alpha);
+			alpha_vector[pos_from_gray+alpha_offset]+=val_to_add_into_alpha;
+			++q;
+			alpha_offset+=color_arr_size;
+		# Loop over every reference image (up to the offset table).
+		,++img_ref_pos<offset_img);
+	# Loop over every input image.
+	,++p<init_imgs);
+	end(
+		merge(info_vector,+);
+		merge(alpha_vector,+);
+		# Bins with no weight need to be inpainted later.
+		inpaint_points=!alpha_vector;
+		# Avoid dividing by zero for empty bins.
+		alpha_vector+=inpaint_points;
+		map_grad_img_idx=$map_grad_img_idx_0;
+		info_vector*=-1; # Had to reverse the sign. Sometimes this happens.
+		mask_start=0;
+		repeat(num_pass_imgs,p,
+			# Start and length of the data for this pass.
+			start=i[#offset_img,p];
+			n_vals=i[#offset_img,p+length_offset_img];
+
+			# Divide each channel by the weights of its own pass.
+			repeat(n_vals,q,
+				info_vector[start+q]/=alpha_vector[mask_start+(q%color_arr_size)];
+			);
+
+			# Write the color data, then the inpaint mask in the last channel.
+			copy(i[#map_grad_img_idx,0],info_vector[start],n_vals);
+			copy(i[#map_grad_img_idx,n_vals],inpaint_points[mask_start],color_arr_size);
+
+			++map_grad_img_idx;
+			mask_start+=color_arr_size;
+		);
+	);
+	# No value is written
+	_0;
+	"
+
+# Keep only the output images.
+keep[-$num_pass_imgs--1]
 
 foreach {
-	$refimg
-	_rep_recc[0,-1] $mv
-}
+	# Share the color channels, then the mask channel.
+	a,b:=s-2,s-1
+	sh. 0,$a
+	sh.. $b
 
-_rep_recc:
-rv
+	# iv is the variance: nonzero means the mask has both empty and filled bins.
+	if iv
+		# Fill in missing areas
+		inpaint_pde[-2] [-1],2,0,20
+	else
+		# Uniform mask: if it is all ones, no bin received any data.
+		if i[#-1,0] error no_alp_err/map_exc_rng fi
+	fi
 
-$1,1,1,100% .
-
-repeat s {
-	sh $>
-	rm[-4--1]
-	f[-4] i(#-2,i,0,0)+=i#-3-i#-4;i(#-1,i,0,0)+=1;i
-}
-
-+eq. 0
-+.. .
-/... ..
-rm..
-
-repeat s {
-	sh.. $>
-	sh.. $>
-	inpaint_pde.. .
+	# Cleanup
 	rm[-2,-1]
+	channels 0,$a
 }
-
-f.. i+x
-cut.. 0,{$1-1}
-
-k..
-#@cli rep_regm: eq. to 'rep_reverse_engineer_gradient_map'.
-rep_regm: rep_reverse_engineer_gradient_map $*
-#@cli rep_reverse_engineer_gradient_map: _array_size>0,_norm={ 0=do_not_norm | 1=norm }
-#@cli : Automatically reverse engineer gradient map. All images after [0] will be converted into gradient map while [0] is the gray reference.
-#@cli : (eq. to 'rep_regm').
-#@cli : '_array_size' is used to define the depth of gradient map, if you're using float, then you need to scale image to something higher than 256. If array size is not inserted, then this filter will automatically find the array size.
-#@cli : '_normalize' is used to normalize image to max array id number. Useful when using float as reference.
-#@cli : Default values: '_array_size=n/a','_normalize=0'
+#@cli rep_img2curvs: [ref_imgs],array_size>=2,value_min,value_max,...,_process_in_range_only={ 0=false | 1=true }
+#@cli : Replace selected images with color curve map(s) matching them to [ref_imgs].
+#@cli : One map is generated per (input image, reference image) pair.
+#@cli : Each map has size 'array_size' x 1, with as many channels as the input images.
 #@cli :
-#@cli : Author: Reptorian, Garagecoder.
-rep_reverse_engineer_gradient_map:
-skip ${1=},${2=0}
+#@cli : All input and reference images must have the same width, height, depth and number of channels.
+#@cli :
+#@cli : Give either one (value_min,value_max) pair shared by all channels, or one pair per channel.
+#@cli : The two values of a pair must differ.
+#@cli :
+#@cli : Default values: 'process_in_range_only=1'.
+#@cli : Author: Reptorian.
+rep_img2curvs:
+check isint($2,2)&&isfinite($2)
 
-if !$!>1 error n(imgs)>2==F fi
+temp=${}
 
-ww={w#0}
-hh={h#0}
-dd={d#0}
-
-if s#0==2 s[0] c rm[1]
-elif s#0==3 to_rgb[0] rgb2hsl8[0] channels[0] 2
-elif s#0==4 s[0] c,-3 to_rgb[0] rm[1] rgb2hsl8[0] channels[0] 2
+use_mode,s,d_s:=$#&1,s-[0,1]
+val_args={$#-2-$use_mode}
+singular_mode={$val_args==2}
+if !$singular_mode
+	check $val_args==(s#0<<1)
 fi
 
-if narg($1)
- if im#0<0 mv={abs(im#0)+abs($1)} -[0] {im#0}
- else mv={abs($1)} fi
+if $use_mode
+	check isbool($-1)
+	mode=$-1
 else
- if im#0<0 -[0] {im#0} fi
- mv={iM#0}
+	mode=1
 fi
 
-if $2&&narg($1) n[0] 0,{$mv-1} fi
+# ranges_img = number of target images (the images present at call time).
+# final_modifier = index of the identity-gradient image created below.
+# ref_img_start = index of the first reference image (after the map and gradient images).
+ranges_img,final_modifier,ref_img_start:=l+[0,1,2] # Comment can go here too
+$val_args,1,1,1,${3--1}
 
-store[0] refimg
+# Check if existing args make sense. This probably modify status, hence temp=${}
+# For every min/max pair, error if min==max or if a value is not finite.
+eval "
+	cursor=0;
+	repeat(w>>1,
+		if(i[#-1,cursor]==i[#-1,cursor+1],run('error no_diff_args:\ \$',cursor+3,',\$',cursor+4););
+		repeat(2,if(!isfinite(i[#-1,cursor++]),run('error is_fin(\$',cursor+2,')==F');););
+	);
+	"
 
-repeat $! {
- pos={$>+1}
- if w#$>!=$ww||h#$>!=$hh||d#$>!=$dd error dims(#$pos)!=dims(ref) fi
+$2,1,1,{w>>1},const\ last=max(w-1,1);tc=c<<1;lerp(i[#-1,tc],i[#-1,tc+1],x/last); # Build the identity slope image: array_size wide, one channel per color channel, linearly interpolating from the channel's min to its max.
+pass$1 1
+
+# start_of_color_curve_imgs = index where the output curve images will be created.
+# num_of_pass_img_per_imgs = number of reference images.
+start_of_color_curve_imgs,num_of_pass_img_per_imgs:=l,l-$ref_img_start
+num_of_pass_imgs={$num_of_pass_img_per_imgs*$ranges_img}
+
+is_dimensions_valid={"
+	const ranges_img=$ranges_img;
+	v=[w#0,h#0,d#0,s#0];
+	p=0;
+	dimension_valid=v[0];
+
+	if(dimension_valid,
+		# Compare against remaining target images.
+		while(++p<ranges_img,
+			if(!same(v,[w#p,h#p,d#p,s#p]),
+				dimension_valid=0;
+				break();
+			);
+		);
+
+		# Then compare against the reference images (skipping the map and gradient images).
+		p=$final_modifier;
+
+		if(dimension_valid,
+			while(++p<l,
+				if(!same(v,[w#p,h#p,d#p,s#p]),
+					dimension_valid=0;
+					break();
+				);
+			);
+		);
+	);
+
+	# Store the index of the last image checked so the error can report it.
+	set('img_checked',p);
+	dimension_valid;
+"}
+
+if !$is_dimensions_valid
+	error inv_dim_det@[$img_checked]
+fi
+
+# Create the output images (zero-filled): array_size wide with 2*s channels.
+# Channels 0..s-1 hold the curve data, channels s..2s-1 mark points to inpaint.
+$2,1,1,{s#0<<1}x$num_of_pass_imgs
+
+eval[0] "
+	begin(
+		# Size in pixels of one channel's curve.
+		const sub_strip_size=$2;
+		const dec_sub_strip_size=sub_strip_size-1;
+		# Data for all channels of one output image.
+		const strip_size=s*sub_strip_size;
+		# Data for all output images.
+		const collection_of_strip_size=strip_size*$num_of_pass_imgs;
+		const singular_mode=$singular_mode;
+		const number_of_target_images=$ranges_img;
+		const map_img=$ranges_img;
+		const ref_img_start=$ref_img_start;
+		const start_of_color_curve_imgs=$start_of_color_curve_imgs;
+		const process_in_range_only=$mode;
+
+		singular_mode?(
+			# One shared range for every channel.
+			const left_graph_part=$3;
+			const right_graph_part=$4;
+			const graph_diff=right_graph_part-left_graph_part;
+		):(
+			# Per-channel ranges: step through the map image two values at a time.
+			const offset=2;
+		);
+
+		# Scratch vectors holding one pixel color each.
+		ref_img_color=current_color=vector(#s);
+		# Running sums of color differences and number of samples per curve bin.
+		collection_of_strip=vector(#collection_of_strip_size);
+		count_of_strip=vector(#collection_of_strip_size);
+	);
+	# Position in collection_of_strip. It advances through every (target, reference, channel) combination.
+	off_sub_strip=0;
+	repeat(number_of_target_images,p,
+		# Copy this pixel color from target image p into current_color.
+		copy(current_color,i(#p,x,y,z,0),s,1,whd);
+		ref_img_pos=ref_img_start;
+		do(
+			# Copy the same pixel color from the current reference image.
+			copy(ref_img_color,i(#ref_img_pos,x,y,z,0),s,1,whd);
+			if(!singular_mode,
+				# Indices of the min and max for channel 0 in the map image.
+				graph_pos_part=[0,1]
+			);
+			repeat(s,q,
+
+				if(!singular_mode,
+					# Fetch this channel min and max from the map image, then move to the next pair.
+					left_graph_part=i[#map_img,graph_pos_part[0]];
+					right_graph_part=i[#map_img,graph_pos_part[1]];
+					graph_diff=right_graph_part-left_graph_part;
+					graph_pos_part+=offset;
+				);
+
+				process_in_range_only?(
+					# Where the target value sits in the range (0 = min, 1 = max).
+					lerp_factor=(current_color[q]-left_graph_part)/graph_diff;
+					# Out of range: skip this sample but keep the strip offset in sync.
+					if(!inrange(lerp_factor,0,1,1,1),
+						off_sub_strip+=sub_strip_size;
+						continue();
+					);
+				):(
+					# Otherwise clamp out-of-range values to the ends of the curve.
+					lerp_factor=cut((current_color[q]-left_graph_part)/graph_diff,0,1);
+				);
+
+				# Curve bin that this target value falls into.
+				insertion_pos=round(lerp_factor*dec_sub_strip_size)+off_sub_strip;
+				# The (clamped) target value expressed on the identity curve.
+				value_point=left_graph_part+lerp_factor*graph_diff;
+				collection_of_strip[insertion_pos]+=ref_img_color[q]-value_point; # Flat value is better for interpolating using inpaint_pde
+				# Count samples so the sum can be averaged later.
+				++count_of_strip[insertion_pos];
+				off_sub_strip+=sub_strip_size;
+			);
+		# Loop over every reference image (up to where the curve images start).
+		,++ref_img_pos<start_of_color_curve_imgs);
+	);
+	end(
+		merge(collection_of_strip,+);
+		merge(count_of_strip,+);
+
+		# Bins with no samples need to be inpainted later.
+		inpaint_points=!count_of_strip;
+		# Avoid dividing by zero for empty bins.
+		count_of_strip+=inpaint_points;
+		# Turn the sums into average differences.
+		collection_of_strip/=count_of_strip;
+
+		off_strip=0;
+		off_color_curve_img=start_of_color_curve_imgs;
+
+		# Write each output image: curve data first, then the inpaint mask.
+		repeat($num_of_pass_imgs,
+			copy(i[#off_color_curve_img,0],collection_of_strip[off_strip],strip_size,1,1);
+			copy(i[#off_color_curve_img,strip_size],inpaint_points[off_strip],strip_size,1,1);
+			++off_color_curve_img;
+			off_strip+=strip_size;
+		);
+	);
+	# No value is written
+	_0;
+	"
+
+k[$final_modifier,-$num_of_pass_imgs--1]
+
+foreach[-$num_of_pass_imgs--1] {
+	a,b=0,$s
+
+	repeat $s {
+		sh $a
+		sh.. $b
+
+		if iv
+			inpaint_pde[-2] [-1],2,0,20
+		else
+			if i[#-1,0] error map_exc_rng fi
+		fi
+
+		a,b+=1
+		rm[-2,-1]
+	}
+
+	channels 0,$d_s
 }
 
-foreach {
- $refimg
- gcd_regm[0,-1] $mv
-}
+# Curves so far are differences from the slope line. Add with slope line.
+# (image 0) to every other image to get the final curves, then remove it.
++[^0] [0]
+rm[0]
 
-gcd_regm:
-rv
-
-round.. 1
-
-$1,1,1,{s#-1}
-
-f[0] "I[#-1,i]+=I(#1,x,y,z);i"
-
-+histogram[0] $1,0,$1
-+eq. 0
-add[-2] [-1]
-div[-3,-2]
-
-inpaint_pde.. .
-
-rm[-4,-3,-1]
+u $temp
 #@cli rep_primelist:
 #@cli : Return vector of boolean values up to the maximum image value rounded. Values are found by whether the argument number within vector is a prime.
 rep_primelist:
@@ -33127,84 +33827,351 @@ u "{$1}"\
 #@gui:sep separator()
 #@gui:Set of Color(s)=choice(1,"Nonexistent Colors","Existing Colors")
 #@gui:_=separator(),_=note("<small>Author: Reptorian. Latest Update: <i>2019/9/20</i>.</small>")
-#@gui Reverse Engineer Gradient Map: gui_rep_regm, gui_rep_regm_preview(0):+
-#@gui:_=note("Reverse engineer gradient map. You must export, and then import to your program of choice!"),_=separator()
-#@gui:_=note("<b>Processing</b>")
-#@gui:Gradient Thickness=int(10,1,100)
-#@gui:Use first layer?=bool(1)
-#@gui:Normalize?=bool(0)
+#@gui Map from Reference: _none_,fx_rep_imgs2mapvals_preview(0)*
+#@gui:_=note{"Generate(s) color curve map or gradient map from reference images. This does not apply effect on images, you must export!"}
+#@gui:_=separator(),_=note("<b>Source</b>")
+#@gui:Reference Images Source=choice{"Layer(s)","From File","From Folder"}
+#@gui:Reference Image Source=choice("From File","From Folder")
+#@gui:Reference Image File=file("")
+#@gui:Reference Image Folder=folder()
+#@gui:Reference Layer=choice(0,"Layer HOME","Layer END")
+#@gui:Reload=button()
+#@gui:_=separator(),_=note("<b>Main</b>")
+#@gui:Mode=choice(0,"Color Curve","Gradient Map")
+#@gui:Negate=bool(0)
+#@gui:Remove Alpha=bool(0)
+#@gui:_=note{"\n<small><b>Note:</b> Gradient Map Requires a single grayscale images (Alpha is allowed)!</small>"}
 #@gui:_=separator(),_=note("<b>Export</b>")
-#@gui:Folder=folder()
-#@gui:Filename=text("gradient.png")
-#@gui:Export Gradient=button()
-#@gui:_=separator(),_=note("<b>Preview</b>")
-#@gui:Preview all gradient at once?=bool(1)
-#@gui:_=separator(),_=note("<small>Author: Reptorian. Latest Update: <i>2020/12/27</i>.</small>")
-gui_rep_regm: skip "${4=}" error "Use Export Button to export gradient! This filter does nothing on host!"
-gui_rep_regm_preview: skip "${4=}"
-filename="$4/$5"
+#@gui:Export Folder Location=folder()
+#@gui:File Name=text("output")
+#@gui:Export=button()
+#@gui:_=separator(),_=note("<b>Messages for Export</b>")
+#@gui:Message 1=_text("Available for Export!")
+#@gui:Message 2=_text("")
+#@gui:_=separator(),_=note("<b>Display</b>")
+#@gui:Image Index(%)=float(50,1,100)
+#@gui:Orientation=choice("Horizontal","Vertical")
+#@gui:Stacked Display=bool(0)
+#@gui:Number of Display Layer=value("")
+#@gui:Old Source=value("")
+#@gui:Old Mode=value("")
+#@gui:Old Location=value("")
+#@gui:Old Negate=value("")
+#@gui:Old Remove Alpha=value("")
+#@gui:Old Preview=value("0,0")
+#@gui:Cached File=value("")
+#@gui:Cached Folder=value("")
+#@gui:Has Cached File=value("0")
+#@gui:Has Cached Folder=value("0")
+#@gui:_=separator(),_=note("<small>Author: <i>Reptorian</i> Latest update: <i>2026/12/01</i>.</small>")
+fx_rep_imgs2mapvals_preview:
+skip "${14=}",${24="0,0"}
 
-if $2 mv. 0 fi
+changed_persistent,mode,single_layer,execute_branch,has_persistent:=0,$7,(l==1)<<1,1,narg($_persistent)
+num_of_layers=${18=}
+file_loc="${25=}"
+folder_loc="${26=}"
+has_cached_file,has_cached_folder=$27,$28
+old_preview_area_width,old_preview_area_height=$24
+use_source,has_source:=$single_layer?1:$1>0,0
 
-if $6
- rep_reverse_engineer_gradient_map 256,$3
- r 100%,$1
- o $filename
- remove_opacity to "Exported!",.5~,.5~,50%,2,255
-else
- rep_reverse_engineer_gradient_map 256,$3
- r 100%,$1
- if $7 a y fi
+if !$has_persistent
+	has_cached_file,has_cached_folder=0
 fi
 
-u "{$1}"\
-"{$2}"\
-"{$3}"\
-"{$4}"\
-"{$5}"\
-"{0}"\
-"{$7}"
+choice_1,choice_2=${1-2}
+if $use_source
+	choice={$single_layer?$2:$1-1}
 
-# The filter below is broken and needs a fix.
-# gui_rep_recc_preview 10,1,"","gradient.png",0,1
-# -> [gmic] *** Error in ./ (file '/home/tschumperle/work/src/gmic-community/include/reptorian.gmic', line #23682) *** n(imgs)>2==F
+	if $choice has_source={isdir('"${4=}"')}
+	else       has_source={isfile('"${3=}"')}
+	fi
 
-# #@gui Reverse Engineer Color Curve: gui_rep_recc, gui_rep_recc_preview(0):+
-# #@gui:_=note("Reverse engineer color curves map. You must export, and then import to your program of choice!"),_=separator()
-# #@gui:_=note("<b>Processing</b>")
-# #@gui:Gradient Thickness=int(10,1,100)
-# #@gui:Use first layer?=bool(1)
-# #@gui:_=separator(),_=note("<b>Export</b>")
-# #@gui:Folder=folder()
-# #@gui:Filename=text("gradient.png")
-# #@gui:Export Gradient=button()
-# #@gui:_=separator(),_=note("<b>Preview</b>")
-# #@gui:Preview all gradient at once?=bool(1)
-# #@gui:_=separator(),_=note("<small>Author: Reptorian. Latest Update: <i>2021/1/2</i>.</small>")
-# gui_rep_recc: skip "${3=}" error "Use Export Button to export color curve map! This filter does nothing on host!"
-# gui_rep_recc_preview: skip "${3=}"
-# filename="$3/$4"
-# remove_opacity
-# if $2 mv. 0 fi
+	choice_1,choice_2:=$choice+[1,0]
+fi
 
-# if $5
-#  rep_recc 256
-#  r 100%,$1
-#  o $filename
-#  to "Exported!",.5~,.5~,50%,2,255
-# else
-#  rep_recc 256
-#  r 100%,$1
-#  if $6 a y fi
-# fi
+if $choice_1==2 loc="$4"
+elif $choice_1==1 loc="${3=}"
+else loc=$5
+fi
 
-# u "{$1}"\
-# "{$2}"\
-# "{$3}"\
-# "{$4}"\
-# "{0}"\
-# "{$6}"
+source_changed:=$6||!same(['_$choice_1'],['_{:${19=}}'])||!same(['_{/{:$loc}}'],['_{/${21=}}'])||!$has_persistent
+apply_effect:=$source_changed||!same(['_$7'],['_${20=}'])||!same(['_$8'],['_${22=}'])||!same(['_$9'],['_${23=}'])
 
+if $single_layer&&!$has_source
+	execute_branch,num_of_layers=0
+elif $apply_effect
+	if $has_cached_file
+		file_cache=
+		l[]{ $_persistent keep[file_ref] store file_cache onfail rm }
+	fi
+	if $has_cached_folder
+		folder_cache=
+		l[]{ $_persistent keep[folder_ref] store folder_cache onfail rm }
+	fi
+
+	to_automode # Auto-convert images to one of the color spaces (G,GA,RGB,RGBA)
+
+	_fx_rep_imgs2mapvals_preview_modify_image $9,$7
+
+	command_to_use={`$7?(c='rep_img2mapgrad';0;):(c='rep_img2curvs';0;);c;`}
+
+	if $7 after_ref_args=256,0,255,255,1
+	else after_ref_args=256,0,255,1
+	fi
+
+	if $use_source
+		init_imgs,num_img=0-{[l-1,l]}
+		load_failed=0
+		if $choice old_loc="$folder_loc"
+		else old_loc="$file_loc"
+		fi
+		reload:=$6||!same(['_{/$loc}'],['_{/$old_loc}'])
+
+		if !$reload
+			if $choice $folder_cache
+			else $file_cache
+			fi
+			if $!==$num_img reload=1 fi # Nothing cached
+		fi
+
+		if $reload
+			l[]{
+				if $choice==1 ig "$4"
+				else i "$3"
+				fi
+
+				if !$! error "No image loaded" fi
+
+				onfail
+					rm
+					load_failed=1
+			}
+		fi
+
+		source="$loc"
+
+		if !$load_failed
+			if $choice
+				name[$num_img--1] folder_ref
+				+store[$num_img--1] folder_cache
+				folder_loc="$loc"
+				has_cached_folder=1
+			else
+				name[$num_img--1] file_ref
+				+store[$num_img--1] file_cache
+				file_loc="$loc"
+				has_cached_file=1
+			fi
+		fi
+
+		if $load_failed
+			if $has_persistent
+				apply_effect=0
+				rm $_persistent
+			elif $single_layer
+				apply_effect=0
+				execute_branch=0
+			else
+				use_source=0 # Fall back to layers
+				choice_1=0   # Set menu back to "Layer(s)"
+			fi
+		fi
+	fi
+
+	if $apply_effect
+		if $use_source
+			num_refs={$!-$num_img}
+			to_automode[^$init_imgs]
+			_fx_rep_imgs2mapvals_preview_modify_image[^$init_imgs] $9,$7
+			_fx_rep_imgs2mapvals_preview_modify_image 0,$7              # Match channels
+
+			if $8
+				if $7
+					foreach[$init_imgs] { shared. 0 negate. rm. }
+				else
+					negate[$init_imgs]
+				fi
+			fi
+			$command_to_use[$init_imgs] "[^"$init_imgs"]",$after_ref_args
+			rm[-$num_refs--1]
+		else
+			source=$5
+			L,target_image:=l-1,$5-1
+
+			if $7
+				S={s#$target_image}
+
+				if $S>2
+					to_gray{`$S==4?('a')`}[$target_image]
+				fi
+			fi
+
+			if $8
+				if $7
+					sh[$target_image] 0 negate. rm.
+				else
+					negate[$target_image]
+				fi
+			fi
+			$command_to_use[$target_image] "[^"$target_image"]",$after_ref_args
+
+			if $5 rm[-$L--1]
+			else rm[0-{$L-1}]
+			fi
+		fi
+	fi
+
+	if $apply_effect
+		name[0--1] map
+		num_of_layers=$!
+		if narg($file_cache) $file_cache fi
+		if narg($folder_cache) $folder_cache fi
+	fi
+else
+	source="${21=}"
+	rm $_persistent
+fi
+
+if $execute_branch
+
+	output_name="$11"
+	rep_correct_exp_nm 0,{:$output_name}
+	std_output=${}
+	is_name_exportable={!same('$std_output',_'#',1)}
+
+	if $is_name_exportable
+		n_message=1
+		if $12&&($has_source||!$choice_1)
+			o[map] "$10"/$std_output.png
+			message_1="Successfully Exported!"
+		else
+			message_1="Available for Export!"
+		fi
+		message_2=
+	else
+		n_message=2
+		message_1="Export disabled! Issues below!"
+
+		if same('$std_output','#exc_out_len')
+			message_2="Specified (Truncated) Palette Name exceeds 255 characters!"
+		elif same('$std_output','#reserved_nm')
+			message_2="Windows Reserved Name is not allowed to be exported!"
+		elif same('$std_output','#null_trunc_name')
+			message_2="Truncated palette name is null!"
+		else
+			error "Missing STDOUT error message" # Should never happen
+		fi
+
+		std_output={:$output_name}
+	fi
+
+	if $_preview_area_width!=$old_preview_area_width||$apply_effect
+		changed_persistent=1
+		rmn X,stack_X
+		+r[map] $_preview_area_width,100%,100%,100%,3
+		name[-$num_of_layers--1] X
+		to_rgba[X]
+		+a[X] y => stack_X
+		r[X] 100%,$_preview_area_height,100%,100%,1
+		r[stack_X] 100%,$_preview_area_height,100%,100%,1
+	fi
+
+	if $_preview_area_height!=$old_preview_area_height||$apply_effect
+		changed_persistent=1
+		rmn Y,stack_Y
+		+rotate[map] -90
+		r[-$num_of_layers--1] 100%,$_preview_area_height,100%,100%,3
+		name[-$num_of_layers--1] Y
+		to_rgba[Y]
+		+a[Y] x => stack_Y
+		r[Y] $_preview_area_width,100%,100%,100%,1
+		r[stack_Y] $_preview_area_width,100%,100%,100%,1
+	fi
+
+	if $changed_persistent
+		+store _persistent
+	fi
+
+	if $17
+		keep[stack_{`$16?_'Y':_'X'`}]
+	else
+		keep[{`$16?_'Y':_'X'`}]
+		keep[$15%]
+	fi
+else
+	rm
+	source= # Forces a recompute once the source is valid
+	$_preview_area_width,$_preview_area_height
+	text. "No data in source for single layer",.5~,.5~,13,1,255
+	is_name_exportable=0
+	n_message=1
+	std_output="$11"
+	message_1="#Error: N/A. No source data found!"
+	message_2=
+fi
+
+is_name_exportable+=1
+
+ref_file_vis,ref_folder_vis,ref_layer_vis:=v=[0,0,0];v[$single_layer?$2:($choice_1?$choice_1-1:2)]=2;v;
+is_imp_mode,multi_output:=$choice_1?2,($num_of_layers>1)<<1
+eff_change_vis={$execute_branch?2:1}
+
+u "{"$choice_1"}_"{2-$single_layer}\
+  "{"$choice_2"}_"$single_layer\
+  "{$3}_"$ref_file_vis\
+  "{$4}_"$ref_folder_vis\
+  "{$5}_"$ref_layer_vis\
+  "{$6}_"$is_imp_mode\
+  "{$7}_"$eff_change_vis\
+  "{$8}_"$eff_change_vis\
+  "{$9}_"$eff_change_vis\
+  "{$10}_"$eff_change_vis\
+  "{"$std_output"}_"$eff_change_vis\
+  "{0}_"$is_name_exportable\
+  "{"$message_1"}"\
+  "{"$message_2"}_"{$n_message==2?2}\
+  "{$15}_"{$multi_output?1+!$17}\
+  "{$16}_"{$execute_branch?2}\
+  "{$17}_"$multi_output\
+  "{"$num_of_layers"}"\
+  "{"$choice_1"}"\
+  "{$7}"\
+  "{"$source"}"\
+  "{$8}"\
+  "{$9}"\
+  "{"$_preview_area_width,$_preview_area_height"}"\
+  "{"$file_loc"}"\
+  "{"$folder_loc"}"\
+  "{"$has_cached_file"}"\
+  "{"$has_cached_folder"}"
+_fx_rep_imgs2mapvals_preview_modify_image:
+if $1
+	foreach {
+		if !(s#$>&1)
+			s c,-{s-1}
+			rm.
+		fi
+	}
+fi
+
+if !$2
+	# See rep_imgs2bcs_col code description
+	N={"
+		color_section_size=1;
+		alpha=0;
+		repeat(l,p,
+			if(!(s#p&1),alpha=1;);
+			if(s#p>2,
+				color_section_size=3;
+				if(alpha,break(););
+			);
+		);
+		color_section_size+alpha-1;
+	"}
+
+	rep_imgs2bcs_col $N
+fi
 #@gui Autofill Coloring Book :gui_rep_acb,gui_rep_acb_preview(0)
 #@gui:_=note("This filter is specifically designed to autofill areas with random colors that only appear once.\n\n<b>Don't trust the preview for colors, test the result first!</b>")
 #@gui:_=separator()
