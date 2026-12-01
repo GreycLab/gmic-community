@@ -2663,8 +2663,8 @@ else
 	u {t}
 	rm[$start_point--1]
 fi
-#@cli rep_sug_args: inp,_sep,_sug_mul_args={ 0=false | 1=true},10<_sim_res[%]<=100,-100<=_leven_jaro_blend[%]<=100,_exp>0,0<=_prefix_sw_blend[%]<=100,0<=_prefix_sw_factor[%]<=100,0<=_prefix_boost[%]<=100,_case_insensitive={ 0=false | 1=true },_split_sep,arg0,arg1,...
-#@cli : Suggest arguments given input using a hybrid of Jaro-Winkler and Levenshtein fuzzy matching, blended against a prefix/Smith-Waterman score.
+#@cli rep_sug_args: inp,_sep,_sug_mul_args={ 0=false | 1=true},10<_sim_res[%]<=100,-100<=_leven_jaro_blend[%]<=100,_exp>0,0<=_base-prefix_sw_blend[%]<=100,0<=_base-prefix_sw_factor[%]<=100,0<=_prefix_boost[%]<=100,_case_insensitive={ 0=false | 1=true },_split_sep,arg0,arg1,...
+#@cli : Suggest arguments given input using a hybrid of Jaro-Winkler and Levenshtein fuzzy matching, blended against a base-prefix/Smith-Waterman score.
 #@cli :
 #@cli : Returns '--0001e0' on exact match.
 #@cli : Returns '--0000e0' if no close match is found.
@@ -2685,23 +2685,23 @@ fi
 #@cli : '_sim_res' defines the minimum similarity score for a match to be accepted.
 #@cli : '_leven_jaro_blend' sets mix of two fuzzy-match options. [1][2][3][4][5]*
 #@cli : '_exp' scales the similarity score (default: 1).
-#@cli : '_prefix_sw_blend' set mix of prefix and smith-waterman algorithm.
-#@cli : '_prefix_sw_factor' defines how much to boost the prefix/smith-waterman scoring.
-#@cli : '_prefix_boost' defines how much to boost similarity using prefix.
+#@cli : '_base-prefix_sw_blend' set mix of base-prefix and smith-waterman algorithm.
+#@cli : '_base-prefix_sw_factor' defines how much to boost the base-prefix/smith-waterman scoring.
+#@cli : '_prefix_boost' sets the mix within the base-prefix score: 0% = in-order match (LCS) only, 100% = prefix only.
 #@cli : '_case_insensitive' defines whether the algorithm is case-insensitive.
 #@cli : '_split_sep' is the delimiter to split along argNs.
 #@cli : 'argN' is a list of words to compare the input against. Also, when split_sep is active, the perceived arguments actually is dependent on split_sep.
 #@cli : #--------------------------------------------------#
 #@cli :
-#@cli : [1] -1         : Alt Jaro-Winkler only
-#@cli : [2] -1<value<0 : Mix Levenshtein and alt Jaro-Winkler.
+#@cli : [1] -1         : Standard Jaro-Winkler only
+#@cli : [2] -1<value<0 : Mix Levenshtein and standard Jaro-Winkler.
 #@cli : [3] 0          : Levenshtein only
-#@cli : [4] 0<value<1  : Mix Levenshtein and standard Jaro-Winkler.
-#@cli : [5] 1          : Standard Jaro-Winkler only
+#@cli : [4] 0<value<1  : Mix Levenshtein and alt Jaro-Winkler.
+#@cli : [5] 1          : Alt Jaro-Winkler only
 #@cli :
 #@cli : * Closer to -1 or 1 favors selected Jaro-Winkler variant. Positive value favors more forgiving Jaro-Winkler variant.
 #@cli :
-#@cli : Default values: '_sep=','_sug_mul_args=1','_sim_res=70%','_leven_jaro_blend=50%','_exp=1','_prefix_sw_blend=0%','_prefix_sw_factor=5%','_prefix_boost=50%','_case_insensitive=1',_split_sep='
+#@cli : Default values: '_sep=','_sug_mul_args=1','_sim_res=70%','_leven_jaro_blend=50%','_exp=1','_base-prefix_sw_blend=0%','_base-prefix_sw_factor=5%','_prefix_boost=50%','_case_insensitive=1','_split_sep='rep_sug_args:
 rep_sug_args:
 skip "${1=}","${11=}"
 
@@ -2715,9 +2715,9 @@ check "isint('${2=}',0,2)&&
        inrange(${9=50%},0%,100%,1,1)&&
        isbool(${10=1})"
 
-sep,mul_args,sim_res,blend_between_levenshtein_and_jaro_winkler_algorithm,exp,prefix_smith_waterman_blend,prefix_smith_waterman_factor,prefix_boost,case_insensitive,I=${2=},{[${3-10}]},$!
+sep,mul_args,sim_res,blend_between_levenshtein_and_jaro_winkler_algorithm,exp,base_prefix_smith_waterman_blend,base_prefix_smith_waterman_factor,prefix_boost,case_insensitive,I=${2=},{[${3-10}]},$!
 abs_blend_between_levenshtein_and_jaro_winkler_algorithm,size_of_sep_chars,use_EXAM_SIM:=abs($blend_between_levenshtein_and_jaro_winkler_algorithm),size('$sep'),bool(narg($_EXAM_SIM)?1;$_EXAM_SIM)
-use_levenstein_dp_table={$prefix_smith_waterman_factor<1&&$abs_blend_between_levenshtein_and_jaro_winkler_algorithm<1}
+use_levenstein_dp_table={$base_prefix_smith_waterman_factor<1&&$abs_blend_between_levenshtein_and_jaro_winkler_algorithm<1}
 
 if !narg($1)
 	u --0000e0
@@ -2764,12 +2764,11 @@ if !$use_EXAM_SIM
 fi
 
 eval "
-	const prefix_smith_waterman_factor=$prefix_smith_waterman_factor;
-	const prefix_smith_waterman_only=prefix_smith_waterman_factor==1;
+	const base_prefix_smith_waterman_factor=$base_prefix_smith_waterman_factor;
+	const base_prefix_smith_waterman_only=base_prefix_smith_waterman_factor==1;
 	const leven_jaro_blend=$abs_blend_between_levenshtein_and_jaro_winkler_algorithm;
-	const blend_both=!prefix_smith_waterman_only?leven_jaro_blend>0&&leven_jaro_blend<1;
-	const use_levensthein=!prefix_smith_waterman_only?leven_jaro_blend<1;
-	const use_jaro_winkler=!prefix_smith_waterman_only?leven_jaro_blend;
+	const use_levensthein=!base_prefix_smith_waterman_only?leven_jaro_blend<1;
+	const use_jaro_winkler=!base_prefix_smith_waterman_only?leven_jaro_blend;
 	const input_word_ind=$I;
 	const score_img_ind=$score_img_ind;
 	const num_of_words=w#$score_img_ind;
@@ -2780,23 +2779,23 @@ eval "
 	const power=$exp;
 	const L0=$L0;
 	const L1=$L1;
+	const IL1=L1+1;
 	const find_more_same=$mul_args&&$case_insensitive;
 	const use_EXAM_SIM=$use_EXAM_SIM;
 
-	if(prefix_smith_waterman_factor,
-		const prefix_smith_waterman_blend=$prefix_smith_waterman_blend;
+	if(base_prefix_smith_waterman_factor,
+		const base_prefix_smith_waterman_blend=$base_prefix_smith_waterman_blend;
 		const prefix_boost=$prefix_boost;
 		const prefix_boost_only=prefix_boost==1;
-		const use_prefix=prefix_smith_waterman_blend<1;
-		const use_prefix_boost=use_prefix&&prefix_boost;
-		const use_prefix_smith_waterman_blend=!isint(prefix_smith_waterman_blend);
+		const use_base_prefix=base_prefix_smith_waterman_blend<1;
+		const use_prefix_boost=use_base_prefix&&prefix_boost;
+		const use_base_prefix_smith_waterman_blend=!isint(base_prefix_smith_waterman_blend);
 
 		if(use_prefix_boost,
 			const max_possible_score=(L0*(L0+1))>>1;
 		);
 
-		if(prefix_smith_waterman_blend,
-			const IL1=L1+1;
+		if(base_prefix_smith_waterman_blend,
 			const match=2;
 			const mismatch=-1;
 			const gap=-1;
@@ -2809,7 +2808,6 @@ eval "
 
 	if(use_levensthein,
 		const leven_img=-2+use_EXAM_SIM;
-		clear_image=crop(#leven_img);
 	);
 
 	if(use_jaro_winkler,
@@ -2822,12 +2820,12 @@ eval "
 	);
 
 	same_word=same_word_count=0;
-	repeat(w#score_img_ind,ind,
+	repeat(num_of_words,ind,
 		TL1=i(#pos_and_count_ind,ind,0,0,count_channel);
 		L1_pos=i(#pos_and_count_ind,ind,0,0,pos_channel);
 
 		if(TL1==L0,
-			if(!use_EXAM_SIM,same_word=1);
+			same_word=1;
 
 			repeat(L0,p,
 				if(i[#input_word_ind,p]!=i[#str_col_ind,L1_pos+p],
@@ -2839,6 +2837,7 @@ eval "
 			if(same_word,
 				use_EXAM_SIM?(
 					i[#score_img_ind,ind]=1;
+					same_word=0;
 					continue();
 				):(
 					i[#score_img_ind,same_word_count++]=ind;
@@ -2847,73 +2846,70 @@ eval "
 			);
 		);
 
-		if(prefix_smith_waterman_factor,
-			if(use_prefix,
+		if(base_prefix_smith_waterman_factor,
+			if(use_base_prefix,
 				if(use_prefix_boost,
-					prefix_score_a=0;
+					base_prefix_score_a=0;
 
 					repeat(min(L0,TL1),p,
-						if(i[#input_word_ind,p]==i[#str_col_ind,L1_pos+p],
-							prefix_score_a+=p+1;
-						);
+						if(i[#input_word_ind,p]!=i[#str_col_ind,L1_pos+p],break(););
+						base_prefix_score_a+=L0-p;
 					);
 
-					prefix_score_a/=max_possible_score;
+					base_prefix_score_a/=max_possible_score;
 				);
 
 				if(prefix_boost<1,
-					prefix_score_b=0;
-
-					V=sort([L0,TL1]);
-					repeat(V[0],p,
-						if(i[#input_word_ind,p]==i[#str_col_ind,L1_pos+p],
-							++prefix_score_b;
+					lcs=vector(#IL1);
+					repeat(L0,p,
+						diag=0;
+						repeat(TL1,q,
+							up=lcs[q+1];
+							lcs[q+1]=i[#input_word_ind,p]==i[#str_col_ind,L1_pos+q]?diag+1:max(up,lcs[q]);
+							diag=up;
 						);
 					);
-
-					prefix_score_b/=V[1];
+					base_prefix_score_b=lcs[TL1]/max(L0,TL1);
 				);
 
 				prefix_boost_only?(
-					prefix_score=prefix_score_a;
+					base_prefix_score=base_prefix_score_a;
 				):
 				prefix_boost?(
-					prefix_score=lerp(prefix_score_a,prefix_score_b,prefix_boost);
+					base_prefix_score=lerp(base_prefix_score_b,base_prefix_score_a,prefix_boost);
 				):(
-					prefix_score=prefix_score_b;
+					base_prefix_score=base_prefix_score_b;
 				);
 
 			);
 
-			if(prefix_smith_waterman_blend,
+			if(base_prefix_smith_waterman_blend,
 				smith_waterman_score=0;
-				if(TL1>=L0,
-					dp=vector(#IL1);
-					p=q=0;
-					while(++p<=L0,
-						prev=dp[0];q=0;
-						while(++q<=TL1,
-							temp=dp[q];
-							i[#input_word_ind,p-1]==i[#str_col_ind,L1_pos+q-1]?(
-								dp[q]=max(0,prev+match);
-							):(
-								dp[q]=max(0,prev+mismatch,dp[q-1]+gap,dp[q]+gap);
-							);
-							smith_waterman_score=max(smith_waterman_score,dp[q]);
-							prev=temp;
+				dp=vector(#IL1);
+				p=q=0;
+				while(++p<=L0,
+					prev=dp[0];q=0;
+					while(++q<=TL1,
+						temp=dp[q];
+						i[#input_word_ind,p-1]==i[#str_col_ind,L1_pos+q-1]?(
+							dp[q]=max(0,prev+match);
+						):(
+							dp[q]=max(0,prev+mismatch,dp[q-1]+gap,dp[q]+gap);
 						);
+						smith_waterman_score=max(smith_waterman_score,dp[q]);
+						prev=temp;
 					);
-					smith_waterman_score/=L0*match;
 				);
+				smith_waterman_score/=L0*match;
 			);
 
-			use_prefix_smith_waterman_blend?(
-				prefix_smith_waterman_score=lerp(prefix_score,smith_waterman_score,prefix_smith_waterman_blend);
+			use_base_prefix_smith_waterman_blend?(
+				base_prefix_smith_waterman_score=lerp(base_prefix_score,smith_waterman_score,base_prefix_smith_waterman_blend);
 			):
-			use_prefix?(
-				prefix_smith_waterman_score=prefix_score;
+			use_base_prefix?(
+				base_prefix_smith_waterman_score=base_prefix_score;
 			):(
-				prefix_smith_waterman_score=smith_waterman_score;
+				base_prefix_smith_waterman_score=smith_waterman_score;
 			);
 		);
 
@@ -2929,7 +2925,6 @@ eval "
 			);
 			max_dim=max(L0,TL1);
 			levenshtein_score=1-i(#leven_img,L0,TL1)/max_dim;
-			copy(i[#leven_img,0],clear_image);
 		);
 
 		if(use_jaro_winkler,
@@ -2941,10 +2936,10 @@ eval "
 			repeat(L0,p,
 
 				q0=max(0,p-matchDistance);
-				q1=jaro_version?min(p+matchDistance,TL1-1):max(p+matchDistance,TL1-1);
+				q1=jaro_version?min(p+matchDistance,TL1-1):TL1-1;
 
 				for(q=q0,q<=q1,++q,
-					char_2=jaro_version?i[#str_col_ind,L1_pos+q]:(q<TL1?i[#str_col_ind,L1_pos+q]);
+					char_2=i[#str_col_ind,L1_pos+q];
 					if(s1Matches[q],continue(););
 					if(i[#input_word_ind,p]!=char_2,continue(););
 
@@ -2959,34 +2954,40 @@ eval "
 
 			if(matches,
 				t=k=0;
-				repeat(TL1,p,
-					char_2=i[#str_col_ind,L1_pos+k];
+				repeat(L0,p,
 					if(!s0Matches[p],continue(););
 					while(!s1Matches[k],++k;);
-					if(i[#input_word_ind,p]!=char_2,++t;);
+					if(i[#input_word_ind,p]!=i[#str_col_ind,L1_pos+k],++t;);
 					++k;
-					if(k>=TL1,break(););
 				);
 
 				t>>=1;
+
 				jaro_winkler_score=(
 					matches/L0+
 					matches/TL1+
 					(matches-t)/matches
 				)/3;
+
+				l=0;
+				repeat(min(4,L0,TL1),p,
+					if(i[#input_word_ind,p]!=i[#str_col_ind,L1_pos+p],break(););
+					++l;
+				);
+				jaro_winkler_score+=l*0.1*(1-jaro_winkler_score);
 			);
 		);
 
-		prefix_smith_waterman_only?(
+		base_prefix_smith_waterman_only?(
 			# Fast path: only PSW, no blending needed
-			score=prefix_smith_waterman_score;
+			score=base_prefix_smith_waterman_score;
 		):(
 			# Derive individual weights from the two blend parameters.
 			# - leven_jaro_blend controls the Leven/JW split (same semantics as before).
-			# - prefix_smith_waterman_factor is now a true weight for PSW, shrinking
+			# - base_prefix_smith_waterman_factor is now a true weight for PSW, shrinking
 			#   the Leven+JW pool proportionally rather than overriding after the fact.
 			#
-			# w_psw    = prefix_smith_waterman_factor          (0..1)
+			# w_psw    = base_prefix_smith_waterman_factor          (0..1)
 			# w_lj     = 1 - w_psw                             (remaining pool)
 			# w_leven  = w_lj * (1 - leven_jaro_blend)
 			# w_jaro   = w_lj * leven_jaro_blend
@@ -2994,7 +2995,7 @@ eval "
 			# Weighted sum is then divided by total weight (always 1.0 here,
 			# but written explicitly for clarity and future extensibility).
 
-			w_psw=prefix_smith_waterman_factor;
+			w_psw=base_prefix_smith_waterman_factor;
 			w_lj=1-w_psw;
 
 			numerator=0;
@@ -3009,8 +3010,8 @@ eval "
 				numerator+=jaro_winkler_score*w_jaro;
 			);
 
-			if(prefix_smith_waterman_factor,
-				numerator+=prefix_smith_waterman_score*w_psw;
+			if(base_prefix_smith_waterman_factor,
+				numerator+=base_prefix_smith_waterman_score*w_psw;
 			);
 
 			# Total weight is always 1 given the construction above,
