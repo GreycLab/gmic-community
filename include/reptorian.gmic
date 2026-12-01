@@ -8542,55 +8542,42 @@ if $alpha_mode==2&&!$contain_alpha
 else
 	crop[-1] 0,{$number_of_colors-1}
 fi
-#@cli rep_correct_exp_nm: _err_out={ 0=stdout | 1=stderr },string
-#@cli : Sanitize 'string' for use as a file name.
-#@cli :
-#@cli : Corrections applied:
-#@cli : - Remove control characters and any of: ' " # < > : / \ ? * |
-#@cli : - Before the first dot: remove leading and trailing spaces, and collapse repeated spaces.
-#@cli : - After the first dot: remove all spaces, collapse repeated dots, and convert to lowercase.
-#@cli :
-#@cli : Invalid results:
-#@cli : - '#null_trunc_name': Nothing usable remains after correction.
-#@cli : - '#reserved_nm': Name before the first dot is reserved by Windows
-#@cli :   (CON, PRN, AUX, NUL, COM0-9, LPT0-9, CLOCK$, CONIN$, CONOUT$; any case).
-#@cli : - '#exc_out_len': Corrected name is longer than 255 bytes.
-#@cli :
+#@cli rep_correct_exp_nm: err_out={ 0=stdout | 1=stderr },string
+#@cli : Return corrected file name for exporting files.
 #@cli : Note: ${2--1} is treated as a single argument.
-#@cli : Default values: '_err_out=1'
 rep_correct_exp_nm:
 skip ${1=1}
 
 u {`"
 	const std_mode=$1;
-	export_name='"{:"${2--1}"}"';
-	std=vector256();
+    export_name='"{:"${2--1}"}"';
+    std=vector256();
 
-	const _dot=_'.';
-	const __=_' ';
-	const size_exp_nm=size(export_name);
+    const _dot=_'.';
+    const __=_' ';
+    const size_exp_nm=size(export_name);
 
-	pos_char=-1;
-	df=write=0;
-	dp=length_of_export_name=size_exp_nm;
-	sd=1;
+    pos_char=-1;
+    df=write=0;
+    dp=length_of_export_name=size_exp_nm;
+    sd=1;
 
-	while(++pos_char<size_exp_nm,
-		cur_char=export_name[pos_char];
+    while(++pos_char<size_exp_nm,
+        cur_char=export_name[pos_char];
 
-		if(!df&&write&&cur_char==_dot,
-			df=1;
-			dp=write;
-		);
+        if(!df&&write&&cur_char==_dot,
+            df=1;
+            dp=write;
+        );
 
-		if(!(isint(cur_char,0x00,0x1f)||isin(cur_char,"{'\"#<>:/?*|"\\"'}")||((df||sd)&&cur_char==__)),
-			if(write!=pos_char,export_name[write]=cur_char;);
-			++write;
-			sd=cur_char==__;
-		,--length_of_export_name;);
-	);
+        if(!(isint(cur_char,0x00,0x1f)||isin(cur_char,"{'\"#<>:/?*|"\\"'}")||((df||sd)&&cur_char==__)),
+            if(write!=pos_char,export_name[write]=cur_char;);
+            ++write;
+            sd=cur_char==__;
+        ,--length_of_export_name;);
+    );
 
-	if(!df,dp=length_of_export_name;);
+    if(!df,dp=length_of_export_name;);
 
     !dp?(
 		if(std_mode,run('error null_trunc_name'););
@@ -8658,7 +8645,7 @@ u {`"
 		);
 	);
 
-	std;
+    std;
 "`}
 #@cli rep_find_factors_of: num_0...
 #@cli : Return the factors found in all numbers at once.
@@ -23953,111 +23940,6 @@ if $3
  f.. i*i0#-1
  rm.
 fi
-#@cli rep_correct_exp_nm: err_out={ 0=stdout | 1=stderr },string
-#@cli : Return corrected file name for exporting files.
-#@cli : Note: ${2--1} is treated as a single argument.
-rep_correct_exp_nm:
-skip ${1=1}
-
-u {`"
-	const std_mode=$1;
-    export_name='"{:"${2--1}"}"';
-    std=vector256();
-
-    const _dot=_'.';
-    const __=_' ';
-    const size_exp_nm=size(export_name);
-
-    pos_char=-1;
-    df=write=0;
-    dp=length_of_export_name=size_exp_nm;
-    sd=1;
-
-    while(++pos_char<size_exp_nm,
-        cur_char=export_name[pos_char];
-
-        if(!df&&write&&cur_char==_dot,
-            df=1;
-            dp=write;
-        );
-
-        if(!(isint(cur_char,0x00,0x1f)||isin(cur_char,"{'\"#<>:/?*|"\\"'}")||((df||sd)&&cur_char==__)),
-            if(write!=pos_char,export_name[write]=cur_char;);
-            ++write;
-            sd=cur_char==__;
-        ,--length_of_export_name;);
-    );
-
-    if(!df,dp=length_of_export_name;);
-
-    !dp?(
-		if(std_mode,run('error null_trunc_name'););
-		copy(std,'#null_trunc_name');
-    ):(
-		if(export_name[dp-1]==__,
-			if(length_of_export_name>dp,
-				copy(export_name[dp-1],export_name[dp],length_of_export_name-dp,1,1);
-			);
-			--length_of_export_name;
-			--dp;
-		);
-
-		i_dp=dp+1;
-		if(i_dp<length_of_export_name,
-			pos_char=write=i_dp;
-			ext_end=length_of_export_name;
-			sp=1;
-
-			while(pos_char<ext_end,
-				cur_char=export_name[pos_char];
-
-				if(!(sp&&cur_char==_dot),
-					export_name[write]=lowercase(cur_char);
-					++write;
-				);
-
-				sp=cur_char==_dot;
-				++pos_char;
-			);
-
-			length_of_export_name=write;
-		);
-
-		isint(dp,3,7)?(
-			dp<5?(sn3=uppercase(export_name[0,3]);0;):
-			dp==6?(sn6=uppercase(export_name[0,6]);0;);
-			reserved=
-				dp==3?(isin(sn3,'CON','AUX','PRN','NUL')):
-				dp==4?(isin(sn3,'COM','LPT')&&isint(export_name[dp-1],_'0',_'9')):
-				dp==6?(isin(sn6,'CLOCK$','CONIN$')):
-				dp==7?(same(export_name,'CONOUT$',7,0)):
-				0;
-		):(reserved=0;);
-
-		reserved?(
-			if(std_mode,run('error reserved_nm'););
-			copy(std,'#reserved_nm');
-		):(
-			if(export_name[length_of_export_name-1]==_dot,--length_of_export_name);
-
-			if(length_of_export_name<size_exp_nm,export_name[length_of_export_name]=0;);
-
-			!length_of_export_name||(length_of_export_name<=2&&export_name[0]==_dot&&export_name[length_of_export_name-1]==_dot)?(
-				if(std_mode,run('error null_trunc_name'););
-				copy(std,'#null_trunc_name');
-			):(
-				length_of_export_name>0xff?(
-					if(std_mode,run('error exc_out_len'););
-					copy(std,'#exc_out_len');
-				):(
-					copy(std,export_name,length_of_export_name);
-				);
-			);
-		);
-	);
-
-    std;
-"`}
 #@cli rep_img2mapgrad: [ref_imgs],array_size>=2,val_a,val_b>val_a,alpha_value>0,_process_in_range_only={ 0=false | 1=true }
 #@cli : Replace selected images with gradient map(s) matching them to [ref_imgs].
 #@cli : One map is generated per (input image, reference image) pair.
