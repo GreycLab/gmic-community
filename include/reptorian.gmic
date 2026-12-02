@@ -2663,10 +2663,11 @@ else
 	u {t}
 	rm[$start_point--1]
 fi
-#@cli rep_sug_args: inp,_sep,_sug_mul_args={ 0=false | 1=true},10<_sim_res[%]<=100,-100<=_leven_jaro_blend[%]<=100,_exp>0,0<=_base-prefix_sw_blend[%]<=100,0<=_base-prefix_sw_factor[%]<=100,0<=_prefix_boost[%]<=100,_case_insensitive={ 0=false | 1=true },_split_sep,arg0,arg1,...
+#@cli rep_sug_args: inp,_sep,_sug_mul_args={ 0=false | 1=true},10<_sim_res[%]<=100,-100<=_leven_jaro_blend[%]<=100,_exp>0,0<=_base-prefix_sw_blend[%]<=100,0<=_base-prefix_sw_factor[%]<=100,0<=_prefix_boost[%]<=100,_case_insensitive={ 0=false | 1=true },_split_sep,_exact_continue={ 0=false | 1=true },arg0,arg1,...
 #@cli : Suggest arguments given input using a hybrid of Jaro-Winkler and Levenshtein fuzzy matching, blended against a base-prefix/Smith-Waterman score.
 #@cli :
-#@cli : Returns '--0001e0' on exact match.
+#@cli : Returns '--0001e0' on exact match when '_exact_continue=0'.
+#@cli : When '_exact_continue=1', an exact match is treated as a 100% suggestion and the search continues, so output has the same format as close-match suggestions (exact match first).
 #@cli : Returns '--0000e0' if no close match is found.
 #@cli :
 #@cli : Note: For '--0001e0' and '--0000e0'. They're intended to be that way to avoid conflict with 0 or 1. So, keep in mind these are meant to be treated as vector to be validated.
@@ -2690,6 +2691,7 @@ fi
 #@cli : '_prefix_boost' sets the mix within the base-prefix score: 0% = in-order match (LCS) only, 100% = prefix only.
 #@cli : '_case_insensitive' defines whether the algorithm is case-insensitive.
 #@cli : '_split_sep' is the delimiter to split along argNs.
+#@cli : '_exact_continue' : 0 = Legacy, return '--0001e0' on exact match. 1 = Keep looking for close matches and return exact match(es) as part of the suggestion output. Ignored when _EXAM_SIM is defined.
 #@cli : 'argN' is a list of words to compare the input against. Also, when split_sep is active, the perceived arguments actually is dependent on split_sep.
 #@cli : #--------------------------------------------------#
 #@cli :
@@ -2701,7 +2703,7 @@ fi
 #@cli :
 #@cli : * Closer to -1 or 1 favors selected Jaro-Winkler variant. Positive value favors more forgiving Jaro-Winkler variant.
 #@cli :
-#@cli : Default values: '_sep=','_sug_mul_args=1','_sim_res=70%','_leven_jaro_blend=50%','_exp=1','_base-prefix_sw_blend=0%','_base-prefix_sw_factor=5%','_prefix_boost=50%','_case_insensitive=1','_split_sep='rep_sug_args:
+#@cli : Default values: '_sep=','_sug_mul_args=1','_sim_res=70%','_leven_jaro_blend=50%','_exp=1','_base-prefix_sw_blend=0%','_base-prefix_sw_factor=5%','_prefix_boost=50%','_case_insensitive=1','_split_sep=','_exact_continue=0'rep_sug_args:
 rep_sug_args:
 skip "${1=}","${11=}"
 
@@ -2713,9 +2715,10 @@ check "isint('${2=}',0,2)&&
        inrange(${7=0%},0%,100%,1,1)&&
        inrange(${8=5%},0%,100%,1,1)&&
        inrange(${9=50%},0%,100%,1,1)&&
-       isbool(${10=1})"
+       isbool(${10=1})&&
+       isbool(${12=0})"
 
-sep,mul_args,sim_res,blend_between_levenshtein_and_jaro_winkler_algorithm,exp,base_prefix_smith_waterman_blend,base_prefix_smith_waterman_factor,prefix_boost,case_insensitive,I=${2=},{[${3-10}]},$!
+sep,mul_args,sim_res,blend_between_levenshtein_and_jaro_winkler_algorithm,exp,base_prefix_smith_waterman_blend,base_prefix_smith_waterman_factor,prefix_boost,case_insensitive,exact_continue,I=${2=},{[${3-10},${12}]},$!
 abs_blend_between_levenshtein_and_jaro_winkler_algorithm,size_of_sep_chars,use_EXAM_SIM:=abs($blend_between_levenshtein_and_jaro_winkler_algorithm),size('$sep'),bool(narg($_EXAM_SIM)?1;$_EXAM_SIM)
 use_levenstein_dp_table={$base_prefix_smith_waterman_factor<1&&$abs_blend_between_levenshtein_and_jaro_winkler_algorithm<1}
 
@@ -2730,7 +2733,7 @@ if $case_insensitive
 	f. lowercase(i)
 fi
 
-+rep_uniq_args 1,1,{:$11},${12--1}
++rep_uniq_args 1,1,{:$11},${13--1}
 max_string_length=${}
 
 if !$max_string_length
@@ -2760,7 +2763,7 @@ if $use_levenstein_dp_table
 fi
 
 if !$use_EXAM_SIM
-	{Args=$#-9;w(#$score_img_ind-1)+(Args<<bool($size_of_sep_chars))+Args-1}
+	{Args=$#-10;w(#$score_img_ind-1)+(Args<<bool($size_of_sep_chars))+Args-1}
 fi
 
 eval "
@@ -2782,6 +2785,7 @@ eval "
 	const IL1=L1+1;
 	const find_more_same=$mul_args&&$case_insensitive;
 	const use_EXAM_SIM=$use_EXAM_SIM;
+	const exact_continue=$exact_continue;
 
 	if(base_prefix_smith_waterman_factor,
 		const base_prefix_smith_waterman_blend=$base_prefix_smith_waterman_blend;
@@ -2837,6 +2841,12 @@ eval "
 			if(same_word,
 				use_EXAM_SIM?(
 					i[#score_img_ind,ind]=1;
+					same_word=0;
+					continue();
+				):
+				exact_continue?(
+					# Record exact match as a perfect-score suggestion and keep searching
+					I[#score_img_ind,score_and_ind_count++]=[1,ind];
 					same_word=0;
 					continue();
 				):(
@@ -3426,7 +3436,7 @@ l[] {
 	check narg(${A$1})
 
 	onfail
-		closest_arg=${rep_sug_args\ $1,,0,50%,50%,1,0,0%,100%,0,,$b0,$b1,$b2,$b3,$b4}
+		closest_arg=${rep_sug_args\ $1,,0,50%,50%,1,0,0%,100%,0,,,$b0,$b1,$b2,$b3,$b4}
 
 		if !same('$closest_arg','--0000e0')
 			group:=${A$closest_arg}-1
@@ -8322,7 +8332,7 @@ repeat $#
 	}
 
 	if !$success
-		closest_args=${rep_sug_args\ $c_arg,,1,75%,10%,1,30%,20%,20%,0,\",./\",{:${rep_local_files\ $a0,$a1,$a2}}}
+		closest_args=${rep_sug_args\ $c_arg,,1,75%,10%,1,30%,20%,20%,0,\",./\",,{:${rep_local_files\ $a0,$a1,$a2}}}
 		if !same('$closest_args','--0000e0')
 			error[0--1] "File '"$c_arg"' does not exist! Expected one of the files: "$closest_args
 		else
@@ -25199,7 +25209,7 @@ u $out
 __pal_error:
 rm
 
-closest_args=${rep_sug_args\ $T,,1,66%,-97.5%,.9,0,25%,100%,0,,${-_pal_ids}}
+closest_args=${rep_sug_args\ $T,,1,66%,-97.5%,.9,0,25%,100%,0,,,${-_pal_ids}}
 
 if same('$closest_args','--0000e0')
 	e "ERROR: Invalid value '"$t"'. No close match found!"\n
