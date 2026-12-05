@@ -33737,346 +33737,371 @@ u "{$1}"\
 #@gui:_=separator(),_=note("<b>Source</b>")
 #@gui:Reference Images Source=choice{"Layer(s)","From File","From Folder"}
 #@gui:Reference Image Source=choice("From File","From Folder")
+#@gui:Reference Layer=choice(0,"Layer HOME","Layer END")
 #@gui:Reference Image File=file("")
 #@gui:Reference Image Folder=folder()
-#@gui:Reference Layer=choice(0,"Layer HOME","Layer END")
 #@gui:Reload=button()
 #@gui:_=separator(),_=note("<b>Main</b>")
-#@gui:Mode=choice(0,"Color Curve","Gradient Map")
-#@gui:Negate=bool(0)
-#@gui:Remove Alpha=bool(0)
+#@gui:Layer Mode=choice(0,"Color Curve","Gradient Map")
+#@gui:Layer Remove Alpha=bool(0)
+#@gui:File Mode=choice(0,"Color Curve","Gradient Map")
+#@gui:File Remove Alpha=bool(0)
+#@gui:Folder Mode=choice(0,"Color Curve","Gradient Map")
+#@gui:Folder Remove Alpha=bool(0)
 #@gui:_=note{"\n<small><b>Note:</b> Gradient Map Requires a single grayscale images (Alpha is allowed)!</small>"}
 #@gui:_=separator(),_=note("<b>Export</b>")
-#@gui:Export Folder Location=folder()
+#@gui:Export Folder Location=_folder()
 #@gui:File Name=text("output")
 #@gui:Export=button()
 #@gui:_=separator(),_=note("<b>Messages for Export</b>")
 #@gui:Message 1=_text("Available for Export!")
 #@gui:Message 2=_text("")
 #@gui:_=separator(),_=note("<b>Display</b>")
-#@gui:Image Index(%)=float(50,1,100)
 #@gui:Orientation=choice("Horizontal","Vertical")
 #@gui:Stacked Display=bool(0)
-#@gui:Number of Display Layer=value("")
-#@gui:Old Source=value("")
-#@gui:Old Mode=value("")
-#@gui:Old Location=value("")
-#@gui:Old Negate=value("")
-#@gui:Old Remove Alpha=value("")
-#@gui:Old Preview=value("0,0")
-#@gui:Cached File=value("")
-#@gui:Cached Folder=value("")
-#@gui:Has Cached File=value("0")
-#@gui:Has Cached Folder=value("0")
-#@gui:_=separator(),_=note("<small>Author: <i>Reptorian</i> Latest update: <i>2026/12/01</i>.</small>")
+#@gui:Image Index(%)=float(50,0,100)
+#@gui:Current Index=text("0")
+#@gui:Max Index (Read Only)=text("0")
+#@gui:_=separator(),_=note{"<b>Requirements</b>\n\n\
+# 1. All images including target images and reference images must be of same dimensions!\n\
+# 2. For Gradient Map mode, at least the target images are grayscale (alpha inclusive). For Color Curve mode, all images must be of same spectrum!"}
+#@gui:Last Source=value("0")
+#@gui:Last Reference Layer=value("#")
+#@gui:Last Reference File=value("#")
+#@gui:Last Reference Folder=value("#")
+#@gui:Layer Main=value("0,0")
+#@gui:File Main=value("0,0")
+#@gui:Folder Main=value("0,0")
+#@gui:Number of Display Layer Per Source Choice=value("0,0,0")
+#@gui:Old Preview Layer=value("0,0")
+#@gui:Old Preview File=value("0,0")
+#@gui:Old Preview Folder=value("0,0")
+#@gui:Old Preview Fail=value("0,0")
+#@gui:Old Image Index(%)=value("0")
+#@gui:Old Current Index=value("0")
+#@gui:_=separator(),_=note("<small>Author: <i>Reptorian</i> Latest update: <i>2026/12/04</i>.</small>")
 fx_rep_imgs2mapvals_preview:
-skip "${14=}",${24="0,0"}
+check l
 
-changed_persistent,mode,single_layer,execute_branch,has_persistent:=0,$7,(l==1)<<1,1,narg($_persistent)
-num_of_layers=${18=}
-file_loc="${25=}"
-folder_loc="${26=}"
-has_cached_file,has_cached_folder=$27,$28
-old_preview_area_width,old_preview_area_height=$24
-use_source,has_source:=$single_layer?1:$1>0,0
+skip "${4=}","${5=}","${13=}","${14=}","${16=}","${17=}","${24=}","${25=}","${26=}"
 
-if !$has_persistent
-	has_cached_file,has_cached_folder=0
+single_layer={l==1}
+
+choice={$single_layer+($single_layer?$2:$1)}
+
+if $choice==0
+	current_source=$3
+elif $choice==1
+	current_source="$4"
+else
+	current_source="$5"
 fi
 
-choice_1,choice_2=${1-2}
-if $use_source
-	choice={$single_layer?$2:$1-1}
+n0,n1,n2=$30
 
-	if $choice has_source={isdir('"${4=}"')}
-	else       has_source={isfile('"${3=}"')}
-	fi
+has_stored_img={[$n0,$n1,$n2][$choice]}
 
-	choice_1,choice_2:=$choice+[1,0]
+image_index=$20
+current_index=$21
+max_index=$22
+
+source_0=$24
+source_1="$25"
+source_2="$26"
+
+main_0=$27
+main_1=$28
+main_2=$29
+
+main_setting:=[${7-12}][$choice<<1,2]
+main_changed={[$main_setting]!=[${main_$choice}]}
+has_persistent={narg($_persistent)}
+
+if $has_persistent
+	preview_width_0,preview_height_0=$31
+	preview_width_1,preview_height_1=$32
+	preview_width_2,preview_height_2=$33
+	preview_width_3,preview_height_3=$34
+else
+	preview_width_0,preview_height_0,\
+	preview_width_1,preview_height_1,\
+	preview_width_2,preview_height_2,\
+	preview_width_3,preview_height_3,\
+	n0,n1,n2=0
 fi
 
-if $choice_1==2 loc="$4"
-elif $choice_1==1 loc="${3=}"
-else loc=$5
+source_changed={!same('{:$current_source}','{:${source_$choice}}')}
+apply_change={$source_changed||$main_changed||$6||(!$has_stored_img&&($choice!=$23))||!$has_persistent}
+
+if $apply_change
+	is_diff_dim=1
+else
+	t_choice={${n$choice}<0?3:$choice}
+	is_diff_dim={$_preview_area_width!=${preview_width_$t_choice}||$_preview_area_height!=${preview_height_$t_choice}}
 fi
 
-source_changed:=$6||!same(['_$choice_1'],['_{:${19=}}'])||!same(['_{/{:$loc}}'],['_{/${21=}}'])||!$has_persistent
-apply_effect:=$source_changed||!same(['_$7'],['_${20=}'])||!same(['_$8'],['_${22=}'])||!same(['_$9'],['_${23=}'])
+if $apply_change
+	init_imgs=0-{l-1}
 
-if $single_layer&&!$has_source
-	execute_branch,num_of_layers=0
-elif $apply_effect
-	if $has_cached_file
-		file_cache=
-		l[] { $_persistent keep[file_ref] store file_cache onfail rm }
-	fi
-	if $has_cached_folder
-		folder_cache=
-		l[] { $_persistent keep[folder_ref] store folder_cache onfail rm }
+	if $choice
+		counts_of_imgs=$!
 	fi
 
-	to_automode # Auto-convert images to one of the color spaces (G,GA,RGB,RGBA)
-
-	_fx_rep_imgs2mapvals_preview_modify_image $9,$7
-
-	command_to_use={`$7?(c='rep_img2mapgrad';0;):(c='rep_img2curvs';0;);c;`}
-
-	if $7 after_ref_args=256,0,255,255,1
-	else after_ref_args=256,0,255,1
+	if $has_persistent
+		$_persistent
+		persistent_loaded=1
 	fi
 
-	if $use_source
-		init_imgs,num_img=0-{[l-1,l]}
-		load_failed=0
-		if $choice old_loc="$folder_loc"
-		else old_loc="$file_loc"
-		fi
-		reload:=$6||!same(['_{/$loc}'],['_{/$old_loc}'])
+	rmn map_$choice,X_$choice,Y_$choice,Stack_X_$choice,Stack_Y_$choice
 
-		if !$reload
-			if $choice $folder_cache
-			else $file_cache
-			fi
-			if $!==$num_img reload=1 fi # Nothing cached
-		fi
+	process_mode,remove_alpha=$main_setting
 
-		if $reload
+	if $process_mode
+		after_ref_args=256,0,255,255,1
+	else
+		after_ref_args=256,0,255,1
+	fi
+
+	if $choice
+		choice_selection=${arg1\ $choice,file,folder}
+		from_memory={!$source_changed&&!$6&&${n$choice}>0}
+		success_on_import=1
+
+		if !$from_memory
+			rmn ref_$choice
 			l[] {
-				if $choice==1 ig "$4"
-				else i "$3"
-				fi
-
-				if !$! error "No image loaded" fi
-
+				i{`$choice==2?_'g'`} $current_source
+				name[0--1] ref_$choice
 				onfail
-					rm
-					load_failed=1
+					success_on_import=0
 			}
 		fi
 
-		source="$loc"
+		if $success_on_import
+			imp_img_idx=$!
+			[ref_$choice]
+			name[$imp_img_idx--1] source_${choice_selection}
+			edit_idx={($!-$imp_img_idx)*$counts_of_imgs-1}
+			imp_img_idx.=--1
 
-		if !$load_failed
-			if $choice
-				name[$num_img--1] folder_ref
-				+store[$num_img--1] folder_cache
-				folder_loc="$loc"
-				has_cached_folder=1
+			if $remove_alpha
+				remove_opacity[$init_imgs,$imp_img_idx]
+			fi
+
+			if $process_mode
+				to_automode[$init_imgs]
 			else
-				name[$num_img--1] file_ref
-				+store[$num_img--1] file_cache
-				file_loc="$loc"
-				has_cached_file=1
+				N=${-_fx_rep_imgs2mapvals_preview_calc_N[$init_imgs,$imp_img_idx]}
+				${arg1\ $N,to_gray,to_graya,to_rgb,to_rgba}[$init_imgs,$imp_img_idx]
 			fi
-		fi
 
-		if $load_failed
-			if $has_persistent
-				apply_effect=0
-				rm $_persistent
-			elif $single_layer
-				apply_effect=0
-				execute_branch=0
-			else
-				use_source=0 # Fall back to layers
-				choice_1=0   # Set menu back to "Layer(s)"
-			fi
-		fi
-	fi
-
-	if $apply_effect
-		if $use_source
-			num_refs={$!-$num_img}
-			to_automode[^$init_imgs]
-			_fx_rep_imgs2mapvals_preview_modify_image[^$init_imgs] $9,$7
-			_fx_rep_imgs2mapvals_preview_modify_image 0,$7              # Match channels
-
-			if $8
-				if $7
-					foreach[$init_imgs] { shared. 0 negate. rm. }
-				else
-					negate[$init_imgs]
-				fi
-			fi
-			$command_to_use[$init_imgs] "[^"$init_imgs"]",$after_ref_args
-			rm[-$num_refs--1]
+			l[0--1] {
+				${arg0\ $process_mode,rep_img2curvs,rep_img2mapgrad}[$init_imgs] [$imp_img_idx],$after_ref_args
+				name[0-$edit_idx] map_$choice
+				n$choice={$edit_idx+1}
+				onfail
+					n$choice=-2
+			}
 		else
-			source=$5
-			L,target_image:=l-1,$5-1
-
-			if $7
-				S={s#$target_image}
-
-				if $S>2
-					to_gray{`$S==4?('a')`}[$target_image]
-				fi
-			fi
-
-			if $8
-				if $7
-					sh[$target_image] 0 negate. rm.
-				else
-					negate[$target_image]
-				fi
-			fi
-			$command_to_use[$target_image] "[^"$target_image"]",$after_ref_args
-
-			if $5 rm[-$L--1]
-			else rm[0-{$L-1}]
-			fi
+			rm[$init_imgs]
+			n$choice=-1
 		fi
-	fi
 
-	if $apply_effect
-		name[0--1] map
-		num_of_layers=$!
-		if narg($file_cache) $file_cache fi
-		if narg($folder_cache) $folder_cache fi
+		main_$choice=$main_setting
+		source_$choice={:$current_source}
+		rmn source_${choice_selection}
+	else
+		l[0--1] {
+			__fx_rep_imgs2mapvals_preview_process_layer[$init_imgs] $3
+			onfail
+				n$choice=-2
+		}
+		main_$choice=$main_setting
+		source_$choice=$current_source
 	fi
 else
-	source="${21=}"
 	rm $_persistent
 fi
 
-if $execute_branch
+output_file_name="$14"
+std_output={:$output_file_name}
+export_dialogs,export_button_mode=0
 
-	output_name="$11"
-	rep_correct_exp_nm 0,{:$output_name}
-	std_output=${}
-	is_name_exportable={!same('$std_output',_'#',1)}
+n_count,max_index:=${n$choice}-[0,1]
+use_map={$n_count>0}
 
-	if $is_name_exportable
-		n_message=1
-		if $12&&($has_source||!$choice_1)
-			o[map] "$10"/$std_output.png
-			message_1="Successfully Exported!"
+if $n_count!=-2
+	if $is_diff_dim
+		if $use_map
+			rmn X_$choice,Stack_X_$choice
+			+r[map_$choice] $_preview_area_width,1,1,100%,3
+			name[-$n_count--1] X_$choice
+			to_rgba[X_$choice]
+			+a[X_$choice] y => Stack_X_$choice
+			r[X_$choice] 100%,$_preview_area_height,100%,100%,1
+			r[Stack_X_$choice] 100%,$_preview_area_height,100%,100%,1
+
+			rmn Y_$choice,Stack_Y_$choice
+			+rotate[map_$choice] -90
+			r[-$n_count--1] 1,$_preview_area_height,1,100%,3
+			name[-$n_count--1] Y_$choice
+			to_rgba[Y_$choice]
+			+a[Y_$choice] x => Stack_Y_$choice
+			r[Y_$choice] $_preview_area_width,100%,100%,100%,1
+			r[Stack_Y_$choice] $_preview_area_width,100%,100%,100%,1
+
+			preview_width_$choice,preview_height_$choice=$_preview_area_width,$_preview_area_height
 		else
-			message_1="Available for Export!"
-		fi
-		message_2=
-	else
-		n_message=2
-		message_1="Export disabled! Issues below!"
-
-		if same('$std_output','#exc_out_len')
-			message_2="Specified (Truncated) Palette Name exceeds 255 characters!"
-		elif same('$std_output','#reserved_nm')
-			message_2="Windows Reserved Name is not allowed to be exported!"
-		elif same('$std_output','#null_trunc_name')
-			message_2="Truncated palette name is null!"
-		else
-			error "Missing STDOUT error message" # Should never happen
+			rmn fail
+			$_preview_area_width,$_preview_area_height
+			text. "No data in source!",.5~,.5~,13,1,255
+			name[-1] fail
+			preview_width_3,preview_height_3=$_preview_area_width,$_preview_area_height
 		fi
 
-		std_output={:$output_name}
-	fi
-
-	if $_preview_area_width!=$old_preview_area_width||$apply_effect
-		changed_persistent=1
-		rmn X,stack_X
-		+r[map] $_preview_area_width,100%,100%,100%,3
-		name[-$num_of_layers--1] X
-		to_rgba[X]
-		+a[X] y => stack_X
-		r[X] 100%,$_preview_area_height,100%,100%,1
-		r[stack_X] 100%,$_preview_area_height,100%,100%,1
-	fi
-
-	if $_preview_area_height!=$old_preview_area_height||$apply_effect
-		changed_persistent=1
-		rmn Y,stack_Y
-		+rotate[map] -90
-		r[-$num_of_layers--1] 100%,$_preview_area_height,100%,100%,3
-		name[-$num_of_layers--1] Y
-		to_rgba[Y]
-		+a[Y] x => stack_Y
-		r[Y] $_preview_area_width,100%,100%,100%,1
-		r[stack_Y] $_preview_area_width,100%,100%,100%,1
-	fi
-
-	if $changed_persistent
 		+store _persistent
 	fi
 
-	if $17
-		keep[stack_{`$16?_'Y':_'X'`}]
+	output_file_name="$14"
+	if $use_map
+		rep_correct_exp_nm 0,{:$output_file_name}
+		std_output=${}
+		if same('{:$std_output}',_'#',1)
+			n_message,message_1=2,"Export disabled! Issues below!"
+
+			if same('$std_output','#exc_out_len')
+				message_2="Specified (Truncated) Palette Name exceeds 255 characters!"
+			elif same('$std_output','#reserved_nm')
+				message_2="Windows Reserved Name is not allowed to be exported!"
+			elif same('$std_output','#null_trunc_name')
+				message_2="Truncated palette name is null!"
+			else
+				error "Missing STDOUT error message" # Should never happen
+			fi
+
+			std_output={:$output_file_name}
+			export_dialogs=2
+			export_button_mode=1
+		else
+			n_message=1
+			message_2=
+			if $15
+				[map_$choice]
+				cut[-$n_count--1] 0,255
+				o[-$n_count--1] "$13"/$std_output.png
+				rm[-$n_count--1]
+				message_1="Successfully Exported!"
+			else
+				message_1="Available for Export!"
+			fi
+			export_dialogs,export_button_mode=2
+		fi
+
+		keep[${arg0\ $19,,Stack_}${arg0\ $18,X,Y}_$choice]
+
+		if !$19
+			if $image_index!=$35
+				current_index={round($max_index*$image_index%)}
+			else
+				if isint($current_index)
+					current_index={$current_index%$n_count}
+				else
+					current_index={round($max_index*$image_index%)}
+				fi
+				image_index={$max_index?cut(100*($current_index-.5)/$max_index,0,100):0}
+			fi
+
+			keep[$current_index]
+		fi
 	else
-		keep[{`$16?_'Y':_'X'`}]
-		keep[$15%]
+		std_output={:$output_file_name}
+		n_message,message_1=1,"No data to export! Exporting is unavailable!"
+		message_2=
+		keep[fail]
+		export_dialogs,export_button_mode=0
 	fi
 else
-	rm
-	source= # Forces a recompute once the source is valid
-	$_preview_area_width,$_preview_area_height
-	text. "No data in source for single layer",.5~,.5~,13,1,255
-	is_name_exportable=0
-	n_message=1
-	std_output="$11"
-	message_1="#Error: N/A. No source data found!"
+	gui_error_preview $0:" Requirement not met! Either source files has mismatching dimensions and/or the combination of spectrum with source files and destination files is invalid!"
+	use_map=0
+	message_1="Requirement not met! Exporting is unavailable!"
 	message_2=
+	n_message=1
 fi
 
-is_name_exportable+=1
+if $choice
+	ch1,ch2:=$choice-[0,1]
+else
+	ch1,ch2=${1-2}
+fi
 
-ref_file_vis,ref_folder_vis,ref_layer_vis:=v=[0,0,0];v[$single_layer?$2:($choice_1?$choice_1-1:2)]=2;v;
-is_imp_mode,multi_output:=$choice_1?2,($num_of_layers>1)<<1
-eff_change_vis={$execute_branch?2:1}
+o_vis={$use_map?2}    # Orientation
+s_vis={$n_count>1?2}  # Stack Checkmark visible
+i_vis={$s_vis&&!$19?1+!$19} # Indexes Visible
 
-u "{"$choice_1"}_"{2-$single_layer}\
-  "{"$choice_2"}_"$single_layer\
-  "{$3}_"$ref_file_vis\
-  "{$4}_"$ref_folder_vis\
-  "{$5}_"$ref_layer_vis\
-  "{$6}_"$is_imp_mode\
-  "{$7}_"$eff_change_vis\
-  "{$8}_"$eff_change_vis\
-  "{$9}_"$eff_change_vis\
-  "{$10}_"$eff_change_vis\
-  "{"$std_output"}_"$eff_change_vis\
-  "{0}_"$is_name_exportable\
+mode_0_vis,mode_1_vis,mode_2_vis:=v=[0,0,0];v[$choice]=1+($use_map||($n_count==-2));v;
+source_mul_vis,source_sin_vis:=$single_layer?[0,2]:[2,0];
+ref_sel_0,ref_sel_1,ref_sel_2:=v=[0,0,0];v[$choice]=2;v;
+
+u "{"$ch1"}_"$source_mul_vis\
+  "{"$ch2"}_"$source_sin_vis\
+  "{$3}_"$ref_sel_0\
+  "{$4}_"$ref_sel_1\
+  "{$5}_"$ref_sel_2\
+  "{0}_"{$choice?($n_count>0?2:1)}\
+  "{$7}_"$mode_0_vis\
+  "{$8}_"$mode_0_vis\
+  "{$9}_"$mode_1_vis\
+  "{$10}_"$mode_1_vis\
+  "{$11}_"$mode_2_vis\
+  "{$12}_"$mode_2_vis\
+  "{$13}_"$export_dialogs\
+  "{"{:$std_output}"}_"$export_dialogs\
+  "{0}_"$export_button_mode\
   "{"$message_1"}"\
   "{"$message_2"}_"{$n_message==2?2}\
-  "{$15}_"{$multi_output?1+!$17}\
-  "{$16}_"{$execute_branch?2}\
-  "{$17}_"$multi_output\
-  "{"$num_of_layers"}"\
-  "{"$choice_1"}"\
-  "{$7}"\
-  "{"$source"}"\
-  "{$8}"\
-  "{$9}"\
-  "{"$_preview_area_width,$_preview_area_height"}"\
-  "{"$file_loc"}"\
-  "{"$folder_loc"}"\
-  "{"$has_cached_file"}"\
-  "{"$has_cached_folder"}"
-_fx_rep_imgs2mapvals_preview_modify_image:
-if $1
-	foreach {
-		if !(s#$>&1)
-			s c,-{s-1}
-			rm.
-		fi
-	}
+  "{$18}_"$o_vis\
+  "{$19}_"$s_vis\
+  "{"$image_index"}_"$i_vis\
+  "{"$current_index"}_"$i_vis\
+  "{"$max_index"}_"$i_vis\ # Not grayed out because it was too hard to read gray outed
+  "{"$choice"}"\
+  "{"$source_0"}"\
+  "{"{:$source_1}"}"\
+  "{"{:$source_2}"}"\
+  "{"$main_0"}"\
+  "{"$main_1"}"\
+  "{"$main_2"}"\
+  "{"$n0,$n1,$n2"}"\
+  "{"$preview_width_0,$preview_height_0"}"\
+  "{"$preview_width_1,$preview_height_1"}"\
+  "{"$preview_width_2,$preview_height_2"}"\
+  "{"$preview_width_3,$preview_height_3"}"\
+  "{"$image_index"}"\
+  "{"$current_index"}"
+__fx_rep_imgs2mapvals_preview_process_layer:
+temp={$1?-1}
+name[^$temp] ref_img
+if $remove_alpha remove_opacity fi
+if $process_mode to_automode
+else ${arg1\ ${-_fx_rep_imgs2mapvals_preview_calc_N},to_gray,to_graya,to_rgb,to_rgba}
 fi
-
-if !$2
-	# See rep_imgs2bcs_col code description
-	N={"
-		color_section_size=1;
-		alpha=0;
-		repeat(l,p,
-			if(!(s#p&1),alpha=1;);
-			if(s#p>2,
-				color_section_size=3;
-				if(alpha,break(););
-			);
+${arg0\ $process_mode,rep_img2curvs,rep_img2mapgrad}[$temp] [ref_img],$after_ref_args
+rm[ref_img]
+name[0--1] map_$choice
+n$choice=$!
+_fx_rep_imgs2mapvals_preview_calc_N:
+u {"
+	color_section_size=1;
+	alpha=0;
+	repeat(l,p,
+		if(!(s#p&1),alpha=1;);
+		if(s#p>2,
+			color_section_size=3;
+			if(alpha,break(););
 		);
-		color_section_size+alpha-1;
-	"}
-
-	rep_imgs2bcs_col $N
-fi
+	);
+	color_section_size+alpha;
+"}
 #@gui Autofill Coloring Book :gui_rep_acb,gui_rep_acb_preview(0)
 #@gui:_=note("This filter is specifically designed to autofill areas with random colors that only appear once.\n\n<b>Don't trust the preview for colors, test the result first!</b>")
 #@gui:_=separator()
