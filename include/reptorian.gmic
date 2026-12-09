@@ -3909,35 +3909,40 @@ _rep_colors_inform_r:
 skip ${2=0},${3=0},${4=0}
 original_status=${}
 
-if same(('$1')[0],'@')
+# $1 selects the mode:
+#   '@N'  : index/palette decomposition (rep_dpim), N={ 0=count only | 1=palette | 2=palette+freq first }
+#   '~N'  : count colors (stops after N+1 if N!=0)
+#   0     : unique colors
+#  -1,-2  : unique colors + frequency (color first / frequency first)
+#  -3,-4  : most common color (-3 fills image, -4 returns 1 pixel)
+#   N>0   : reduce to N colors (median-cut, optional k-means), $2=use_k_mean, $3=alg_switch_point, $4=internal_sort
+
+mt_cmd=eval
+freq_first,dpim_freq,highest_color_frequency_mode,col_frq_mode,ins_frq_chan,process_image_idx,finalize_mode,add_image,until_count=0
+
+if same('$1','@',1)
 	dpim_mode_arg={a=s2v(('$1')[1,size('$1')-1]);}
 	check isint($dpim_mode_arg,0,2)
 	keep_palette,dpim_freq:=$dpim_mode_arg>0,$dpim_mode_arg==2
-	freq_first=$dpim_freq
-	mt_cmd,highest_color_frequency_mode,col_frq_mode,ins_frq_chan,process_image_idx,finalize_mode,add_image,until_count=eval,0,0,0,2,0,0,0
-elif same(('$1')[0],'~')
+	freq_first,process_image_idx=$dpim_freq,2
+elif same('$1','~',1)
 	num_of_cols_lim={a=s2v(('$1')[1,size('$1')-1]);a?abs(a):inf}
 	check isint($num_of_cols_lim)||isinf($num_of_cols_lim)
-	mt_cmd,freq_first,dpim_freq,highest_color_frequency_mode,col_frq_mode,ins_frq_chan,process_image_idx,finalize_mode,add_image,until_count=eval,0,0,0,0,0,1,2,{vector(#2,$num_of_cols_lim!=inf)}
+	process_image_idx,finalize_mode,add_image,until_count=1,2,{vector(#2,$num_of_cols_lim!=inf)}
 else
-	col_frq_mode,finalize_mode,use_k_mean,until_count,dpim_freq,process_image_idx,ins_frq_chan,freq_first:=$1<0,$1>0,$2,0,0,0,$1<0&&$1>-3,$1==-2
+	col_frq_mode,finalize_mode,use_k_mean,ins_frq_chan,freq_first:=$1<0,$1>0,$2,$1<0&&$1>-3,$1==-2
 
 	if $finalize_mode
 		internal_sort=$4
 		alg_switch_point,int_frq_mode:=$3,$3<$1
-		md_div,col_frq_mode:=$int_frq_mode?1024:1024,$use_k_mean||$int_frq_mode||$internal_sort # Frequency-based version of median cut is initially more accurate.
+		col_frq_mode:=$use_k_mean||$int_frq_mode||$internal_sort
 	fi
 
 	if $1<-2
 		add_image,highest_color_frequency_mode=1
 		mt_cmd=fill
-	else
-		add_image,highest_color_frequency_mode=0
-		mt_cmd=eval
 	fi
 fi
-
-seed_range_0,seed_range_1,seed_diff={V=[0x1001,0xffff];[V,abs(V[0]-V[1])]}
 
 m __$0_init_vars:"
 	cpus_to_use,mt_mode,bitshift_factor,hash_table_buckets_per_threads,bit_mask,S,t_add_image,seed_0,seed_1,init_bucket_size:=\"
@@ -3948,8 +3953,8 @@ m __$0_init_vars:"
 		bitshift_factor=cut((effective_pixels_per_threads>0x40000)+(log2(effective_pixels_per_threads)>>1),5,16);
 		hash_table_buckets_per_threads=1<<bitshift_factor;
 		bit_mask=hash_table_buckets_per_threads-1;
-		seed_0=v($seed_range_0,$seed_range_1);
-		seed_1=$seed_range_0+((seed_0-$seed_range_0+v(1,$seed_diff))%($seed_diff+1));
+		seed_0=v(0x1001,0xffff);
+		seed_1=0x1001+((seed_0-0x1001+v(1,0xeffe))%0xefff);
 		init_bucket_size=1<<cut(ceil(log2(sqrt(WHD)/32)),3,7);
 		cpus_to_use,mt_mode,bitshift_factor,hash_table_buckets_per_threads,bit_mask,s#0,$add_image,seed_0,seed_1,init_bucket_size;
 	\"
@@ -3997,8 +4002,7 @@ foreach {
 
 	# Create hash_table buckets and reference image
 
-	total_num_of_buckets_per_section={($cpus_to_use*$hash_table_buckets_per_threads)}
-	0x$total_num_of_buckets_per_section
+	0x{$cpus_to_use*$hash_table_buckets_per_threads}
 	$hash_table_buckets_per_threads,$cpus_to_use
 
 	if $until_count
@@ -4220,7 +4224,6 @@ foreach {
 
 		max_value_of_bucket,mean_value_of_bucket:=v=expr('sum(crop(#-1,x,0,0,0,1,h#-1,1,1))',w#-1);max(v),sum(v)/w#-1
 		secondary_hash_table_buckets_per_threads,bit_mask:=(1<<cut(ceil(log2(sqrt($max_value_of_bucket)))+1,4,13))-[0,1]
-		secondary_hash_table_size={$cpus_to_use*$secondary_hash_table_buckets_per_threads}
 
 		# Secondary: expected entries per secondary bucket (mean load / bucket count),
 		# plus ~2 sigma of Poisson spread, rounded up to a power of 2
@@ -4231,18 +4234,16 @@ foreach {
 		t0_init_bucket={mu=$mean_value_of_bucket;1<<ceil(log2(max(min($max_value_of_bucket,mu+3*sqrt(mu)),1)))}
 
 		r[$process_image_idx] $cpus_to_use,1,1,{$highest_color_frequency_mode?$S+2:1},-1
-		0x$secondary_hash_table_size
+		0x{$cpus_to_use*$secondary_hash_table_buckets_per_threads}
 
 		if $process_image_idx==2
-			$nmax,$nt,1,1,0
-			$nmax,$nt,1,1,0
+			$nmax,$nt,1,1,0x2
 			lut_pos_img,lut_bkt_img:=l-[2,1]
 		fi
 
 		$mt_cmd[$process_image_idx] :"
 			begin(
 				const S=$S;
-				const d_S=S-1;
 				const add_image=$t_add_image;
 				const calc_max_freq_num_mode=$highest_color_frequency_mode;
 
@@ -4458,7 +4459,7 @@ foreach {
 					offset_bucket+=offset_bucket_size;
 				);
 
-				if(k==2,
+				if(dpim_mode,
 					if(current_bucket_pos,
 						i[#img_ref,bucket_id]=current_bucket_pos;
 					);
@@ -4492,7 +4493,7 @@ foreach {
 
 			end(
 				if(k,
-					k==2?(
+					dpim_mode?(
 						resize(#img_ref,offset_bucket_size,1,1,1,-1);
 						if(count_color_mode,
 							merge(total_color_count,+);
@@ -4820,7 +4821,7 @@ eval "
 	"
 if $use_k_mean # Implementation of k-means using preserved frequency
 	k[0,-1]
-	max_diff={(iM-im+1)/$md_div} # max_diff doesn't need to be as much as stdlib colormap because of the use of occurance in median cut
+	max_diff={(iM-im+1)/1024} # max_diff doesn't need to be as much as stdlib colormap because of the use of occurance in median cut
 	+rep_mt_f32v_map {w#0>>[0,12]}
 
 	do
@@ -4833,17 +4834,17 @@ if $use_k_mean # Implementation of k-means using preserved frequency
 			);
 
 			O=J(-1);
-			P=(O[0]<<24|O[1])-1;
+			P=O[0]<<24|O[1];
 			Q=i0<<24|i1;
 
-			while(++P<Q,
+			do(
 				cf=I[#0,P]; # c=color ; f=frequency
 				c=cf[0,s];
 				f=cf[s];
 				idx=index(c,current_palette,s,0,0)[0];
 				copy(new_palette[idx],c[0],s,w,1,-f);
 				copy(count[idx],f,s,w,0,-1);
-			);
+			,++P<Q);
 
 			end(
 				merge(new_palette,+);
