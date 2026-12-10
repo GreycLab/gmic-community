@@ -4064,7 +4064,6 @@ foreach {
 					cond()=(++P<Q)&&i[#-2,0];
 
 					iter_fin()=(
-						++i(#-1,key,x);
 
 						if(++total_color_count>$num_of_cols_lim,
 							i[#-2,0]=0;
@@ -4074,7 +4073,6 @@ foreach {
 					cond()=++P<Q;
 
 					iter_fin()=(
-						++i(#-1,key,x);
 						++total_color_count;
 					);
 				);
@@ -4099,11 +4097,10 @@ foreach {
 				cond()=++P<Q;
 				color_count_mode?(
 					iter_fin()=(
-						++i(#-1,key,x);
 						++total_color_count;
 					);
 				):(
-					iter_fin()=++i(#-1,key,x);
+					iter_fin()=0;
 				);
 
 			);
@@ -4123,7 +4120,7 @@ foreach {
 				key=i[#1,P];
 				door_pos=key+offset;
 				ins_pos=list_of_ins_pos[key];
-				i(#-1,key,x)&&(found_color_pos=find(#door_pos,current_color,ins_pos-vector_insertion_size+c_off,-vector_insertion_size))!=-1?(
+				ins_pos&&(found_color_pos=find(#door_pos,current_color,ins_pos-vector_insertion_size+c_off,-vector_insertion_size))!=-1?(
 					dpim_mode?(
 						i[#0,P]=i[#door_pos,found_color_pos+S];
 						if(dfq,++i[#door_pos,found_color_pos+cnt_shift];);
@@ -4156,7 +4153,7 @@ foreach {
 				key=i[#1,P];
 				door_pos=key+offset;
 				ins_pos=list_of_ins_pos[key];
-				!i(#-1,key,x)||find(#door_pos,current_color,ins_pos-vector_insertion_size,-vector_insertion_size)==-1?(
+				!ins_pos||find(#door_pos,current_color,ins_pos-vector_insertion_size,-vector_insertion_size)==-1?(
 					if(ins_pos==wh(#door_pos),
 						new_size=max(B,h(#door_pos)<<1);
 						resize(#door_pos,vector_insertion_size,new_size,1,1,-1);
@@ -4168,6 +4165,9 @@ foreach {
 				);
 			,cond());
 		);
+
+		# Per-bucket color counts for this thread (ins_pos advances by vector_insertion_size per new color).
+		repeat($hash_table_buckets_per_threads,b,i(#-1,b,x)=list_of_ins_pos[b]/vector_insertion_size;);
 		end(
 			calc_max_freq_num_mode?(
 				if(maxima_a>maxima_b
@@ -4259,7 +4259,9 @@ foreach {
 				const dfq=$dpim_freq;
 				const include_found_color_mode=dpim_mode||col_frq_mode;
 				const hash2_pos=S+include_found_color_mode+dfq;
-				const current_bucket_vector_size=hash2_pos+1;
+				const current_bucket_vector_size=hash2_pos+1; # Entry width in thread buckets (last column is the hash)
+				const merged_vector_size=hash2_pos; # Entry width in the merged T0 bucket once its hash column is cropped
+				const compact_t0=include_found_color_mode||!count_color_mode; # T0 bucket content is kept/updated, so crop it
 				const c_off=$freq_first;
 				const f_off=c_off?0:S;
 				const id_off=S+c_off;
@@ -4350,9 +4352,8 @@ foreach {
 					copy(i[#secondary_hash_table_ind,current_secondary_ins_pos],current_color,S);
 
 					col_frq_mode?(
-						color_count_pos=current_bucket_ins_pos+f_off;
-						if(calc_max_freq_num_mode,chkfreq(i[#current_bucket,color_count_pos]););
-						i[#secondary_hash_table_ind,current_secondary_ins_pos+S]=color_count_pos;
+						if(calc_max_freq_num_mode,chkfreq(i[#current_bucket,current_bucket_ins_pos+f_off]);); # Read using the pre-crop layout
+						i[#secondary_hash_table_ind,current_secondary_ins_pos+S]=current_bucket_pos*merged_vector_size+f_off; # Address in the cropped layout
 					):
 					dpim_mode?(
 						i[#secondary_hash_table_ind,current_secondary_ins_pos+S]=current_bucket_pos;
@@ -4363,6 +4364,13 @@ foreach {
 
 					secondary_insert_positions_list[second_hash_table_key]+=hash2_pos;
 					current_bucket_ins_pos+=current_bucket_vector_size;
+				);
+
+				# T0 entries are now in the secondary table, so the hash column is no longer needed.
+				# Crop it (interpolation 0 keeps row/column positions and row capacity). Everything below uses merged_vector_size.
+				if(compact_t0&&count_per_current_level,
+					resize(#current_bucket,merged_vector_size,h(#current_bucket),1,1,0);
+					current_bucket_ins_pos=current_bucket_pos*merged_vector_size;
 				);
 
 				offset_bucket=current_bucket+offset_bucket_size;
@@ -4390,7 +4398,7 @@ foreach {
 									lut_idx=lut_row+i[#offset_bucket,current_offset_bucket_pos+id_off];
 									i[#lut_pos_img,lut_idx]=i[#secondary_hash_table_ind,color_pos+S];
 									i[#lut_bkt_img,lut_idx]=bucket_id;
-									if(dfq,i[#current_bucket,i[#secondary_hash_table_ind,color_pos+S]*current_bucket_vector_size+f_off]+=current_count_in_offset_bucket;);
+									if(dfq,i[#current_bucket,i[#secondary_hash_table_ind,color_pos+S]*merged_vector_size+f_off]+=current_count_in_offset_bucket;);
 								):(
 									add_image?(
 										chkfreq(i[#current_bucket,i[#secondary_hash_table_ind,color_pos+S]]+=current_count_in_offset_bucket;);
@@ -4412,7 +4420,7 @@ foreach {
 								secondary_insert_positions_list[second_hash_table_key]+=hash2_pos;
 								if(current_bucket_ins_pos>=wh(#current_bucket),
 									new_size=max(T0_bucket_size,h(#current_bucket)<<1);
-									resize(#current_bucket,current_bucket_vector_size,new_size,1,1,-1);
+									resize(#current_bucket,merged_vector_size,new_size,1,1,-1);
 								);
 								copy(i[#current_bucket,current_bucket_ins_pos+c_off],current_color);
 
@@ -4425,7 +4433,7 @@ foreach {
 									i[#current_bucket,current_bucket_ins_pos+f_off]=current_count_in_offset_bucket;
 								);
 
-								current_bucket_ins_pos+=current_bucket_vector_size;
+								current_bucket_ins_pos+=merged_vector_size;
 								++current_bucket_pos;
 							);
 						):(
@@ -4439,10 +4447,10 @@ foreach {
 								if(!count_color_mode,
 									if(current_bucket_ins_pos>=wh(#current_bucket),
 										new_size=max(T0_bucket_size,h(#current_bucket)<<1);
-										resize(#current_bucket,current_bucket_vector_size,new_size,1,1,-1);
+										resize(#current_bucket,merged_vector_size,new_size,1,1,-1);
 									);
 									copy(i[#current_bucket,current_bucket_ins_pos],current_color,S);
-									current_bucket_ins_pos+=current_bucket_vector_size;
+									current_bucket_ins_pos+=merged_vector_size;
 								);
 								++current_bucket_pos;
 							);
