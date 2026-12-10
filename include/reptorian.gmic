@@ -5158,7 +5158,6 @@ foreach {
 							i[#hash_table_ind,secondary_hash_pos-order_relative_pos]=id=count++;
 						);
 
-						++i(#-1,key,x);
 
 						hash_table_ins_pos_list[key]+=internal_hash_table_width_size;
 					);
@@ -5169,7 +5168,6 @@ foreach {
 						secondary_hash_pos=hash_table_ins_pos+secondary_hash_relative_pos;
 						i[#hash_table_ind,secondary_hash_pos]=hash_color(current_color);
 						if(utilize_index,i[#hash_table_ind,secondary_hash_pos-index_relative_pos]=P-P_off;);
-						++i(#-1,key,x);
 						hash_table_ins_pos_list[key]+=internal_hash_table_width_size;
 					);
 				);
@@ -5289,6 +5287,12 @@ foreach {
 			return_value();
 		,++P<Q);
 
+        # Per-bucket unique-entry count of this thread, written once instead of ++ per new entry
+        if(mt_mode,
+			if(bucket_start_point,hash_table_ins_pos_list-=bucket_start_point;);
+			copy(i(#-1,0,x),hash_table_ins_pos_list[0],$hash_table_buckets_per_threads,1,1,-1/internal_hash_table_width_size);
+        );
+
 		end(
 			mt_mode?(
 				if(utilize_count,
@@ -5369,8 +5373,8 @@ foreach {
 				const secondary_hash_table_width_size=S+assign_order_into_img+utilize_count;
 				const hash_pos=initial_internal_hash_table_width_size-1;
 				const bit_mask=$bit_mask;
-				const B=$secondary_hash_table_initial_bucket_size;  # CHANGED (was min($init_bucket_size,64))
-				const T0_bucket_size=$t0_init_bucket;               # CHANGED (new)
+				const B=$secondary_hash_table_initial_bucket_size;
+				const T0_bucket_size=$t0_init_bucket;
 				const process_mode=$process_mode;
 				const utilize_count_limit=iM#ref_img>$count_limit;
 				const calc_total=$4||utilize_count_limit;
@@ -5382,6 +5386,9 @@ foreach {
 				const out_bucket_pos_row=out_bucket_idx_row+1;
 				const final_first_bucket_collection_width_size=(assign_order_into_img||$amode)?out_bucket_idx_row+2*assign_order_into_img:0;
 				const lut_img=$lut_img;
+				# In-place T0: final layout is a column prefix of the thread layout (bucket_pos replaces the hash column),
+				# so no per-entry rewrite is needed; only a crop afterwards.
+				const in_place=!freq_first&&($amode==1||$amode==3||($amode==2&&!assign_order_into_img));
 				const nmax=$nmax;
 				const order_row_idx=$mode?1+S+utilize_count:1;
 
@@ -5441,15 +5448,21 @@ foreach {
 					secondary_insert_positions_list[secondary_hash_table_key]+=secondary_hash_table_width_size;
 
 					if(final_first_bucket_collection_width_size,
-						i[#current_bucket,new_bucket_pos]=i[#current_bucket,bucket_ref_pos];
-						if(utilize_count,
-							i[#current_bucket,new_bucket_pos+out_count_row]=i[#current_bucket,bucket_ref_pos+count_row_idx];
-						);
-						if(keep_color,
-							copy(i[#current_bucket,new_bucket_pos+color_row],current_color,S);
-						);
-						if(assign_order_into_img,
-							i[#current_bucket,new_bucket_pos+out_bucket_pos_row]=current_bucket_count;
+						if(in_place,
+							if(assign_order_into_img,
+								i[#current_bucket,bucket_ref_pos+hash_pos]=current_bucket_count;
+							);
+						,
+							i[#current_bucket,new_bucket_pos]=i[#current_bucket,bucket_ref_pos];
+							if(utilize_count,
+								i[#current_bucket,new_bucket_pos+out_count_row]=i[#current_bucket,bucket_ref_pos+count_row_idx];
+							);
+							if(keep_color,
+								copy(i[#current_bucket,new_bucket_pos+color_row],current_color,S);
+							);
+							if(assign_order_into_img,
+								i[#current_bucket,new_bucket_pos+out_bucket_pos_row]=current_bucket_count;
+							);
 						);
 					);
 
@@ -5458,7 +5471,10 @@ foreach {
 				);
 
 				if(final_first_bucket_collection_width_size,
-					resize(#current_bucket,final_first_bucket_collection_width_size,current_bucket_count,1,1,-1);
+					if(in_place
+					,resize(#current_bucket,final_first_bucket_collection_width_size,current_bucket_count,1,1,0);
+					,resize(#current_bucket,final_first_bucket_collection_width_size,current_bucket_count,1,1,-1);
+					);
 				);
 
 				offset_bucket=current_bucket+offset_bucket_size;
