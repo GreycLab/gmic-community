@@ -4896,7 +4896,7 @@ channels 1,100%
 #@cli : Note: Code has been created by Reptorian, only optimization toward order assignment was done by Claude.
 #@cli : Default values: '_map2img=1','_additional_image=1','_value=1','_status=0'
 rep_val2order:
-check isint(${1=1},-1,2)&&isint(${2=0},0,4)&&isbool(${3=1})&&isbool(${4=0})
+check isint(${1=1},-1,2)&&isint(${2=0},0,4)&&isbool(${3=1})&&isbool(${4=0})&&($4?1:($2||$1+1))
 
 # '4' behaves like '3' internally, only the palette layout changes to [count,value].
 freq_first,amode:=ff=$2==4;ff,ff?3:$2
@@ -4950,7 +4950,7 @@ m __$0_init_vars:"
 
 dim_limit,count_limit,internal_bit_mask,vector_mode,assign_order_into_img,mode,i_mode,utilize_count:=(1<<25)+1,(1<<24)-[0,1],$3,$1>0,$amode,bool($amode)+1,$amode>1
 output_count,process_mode,utilize_index:=$utilize_count||$4,bool($assign_order_into_img|[$utilize_count,$mode])
-additional_values,bucket_start_point:=$utilize_index+$assign_order_into_img+$utilize_count+1,$utilize_index+($mode==2)+($assign_order_into_img&&!$mode)
+additional_values,bucket_start_point:=$utilize_index+$assign_order_into_img+$utilize_count+1,($assign_order_into_img&&!($amode&1))?($utilize_index+$assign_order_into_img+$utilize_count+1):($utilize_index+($mode==2||$freq_first))
 rm_col_imgs={$1&1?(v=[0,1];0;):(v=[1];0;);v;}
 
 foreach {
@@ -5075,7 +5075,8 @@ foreach {
 				const additional_values=$additional_values;
 				const bucket_start_point=$bucket_start_point;
 				const internal_hash_table_width_size=additional_values+S;
-				const secondary_hash_row_idx=internal_hash_table_width_size-1;
+				const keep_color=$amode&1;
+				const secondary_hash_row_idx=assign_order_into_img?2+keep_color*S+utilize_count:internal_hash_table_width_size-1;
 				const secondary_hash_relative_pos=secondary_hash_row_idx-bucket_start_point;
 				const coords_mode=$coords_mode;
 				const mode_3=mode==3;
@@ -5086,13 +5087,14 @@ foreach {
 				);
 
 				if(utilize_count,
-					const count_row_idx=1+(mode_3?S);
+					const count_row_idx=1+((mode_3&&!freq_first)?S);
 					const count_relative_pos=secondary_hash_row_idx-count_row_idx;
+					const found_count_pos=count_row_idx-bucket_start_point;
 				);
 
 				if(assign_order_into_img,
 					count=0;
-					const order_row_idx=mode?1+S+utilize_count:1;
+					const order_row_idx=1+keep_color*S+utilize_count;
 					const found_order_pos=order_row_idx-bucket_start_point;
 					const order_relative_pos=secondary_hash_row_idx-order_row_idx;
 				);
@@ -5133,10 +5135,7 @@ foreach {
 				process_mode?(
 					process_current_color_and_perform_action()=hash_table_ins_pos>bucket_start_point&&(pos=find(#hash_table_ind,current_color,hash_table_ins_pos-internal_hash_table_width_size,-internal_hash_table_width_size))!=-1?(
 						if(utilize_count,
-							if(mode_3
-							,++i[#hash_table_ind,pos+S];
-							,++i[#hash_table_ind,pos-1];
-							);
+							++i[#hash_table_ind,pos+found_count_pos];
 						);
 						if(assign_order_into_img,
 							id=i[#hash_table_ind,pos+found_order_pos];
@@ -5371,7 +5370,6 @@ foreach {
 				const offset_bucket_size=$hash_table_buckets_per_threads;
 				const initial_internal_hash_table_width_size=$initial_internal_hash_table_width_size;
 				const secondary_hash_table_width_size=S+assign_order_into_img+utilize_count;
-				const hash_pos=initial_internal_hash_table_width_size-1;
 				const bit_mask=$bit_mask;
 				const B=$secondary_hash_table_initial_bucket_size;
 				const T0_bucket_size=$t0_init_bucket;
@@ -5384,13 +5382,11 @@ foreach {
 				const out_count_row=freq_first?1:1+keep_color*S;
 				const out_bucket_idx_row=1+keep_color*S+utilize_count;
 				const out_bucket_pos_row=out_bucket_idx_row+1;
+				const hash_pos=assign_order_into_img?out_bucket_pos_row:initial_internal_hash_table_width_size-1;
 				const final_first_bucket_collection_width_size=(assign_order_into_img||$amode)?out_bucket_idx_row+2*assign_order_into_img:0;
 				const lut_img=$lut_img;
-				# In-place T0: final layout is a column prefix of the thread layout (bucket_pos replaces the hash column),
-				# so no per-entry rewrite is needed; only a crop afterwards.
-				const in_place=!freq_first&&($amode==1||$amode==3||($amode==2&&!assign_order_into_img));
 				const nmax=$nmax;
-				const order_row_idx=$mode?1+S+utilize_count:1;
+				const order_row_idx=out_bucket_idx_row;
 
 				if(utilize_count_limit,
 					const count_limit=$count_limit;
@@ -5447,23 +5443,8 @@ foreach {
 
 					secondary_insert_positions_list[secondary_hash_table_key]+=secondary_hash_table_width_size;
 
-					if(final_first_bucket_collection_width_size,
-						in_place?(
-							if(assign_order_into_img,
-								i[#current_bucket,bucket_ref_pos+hash_pos]=current_bucket_count;
-							);
-						):(
-							i[#current_bucket,new_bucket_pos]=i[#current_bucket,bucket_ref_pos];
-							if(utilize_count,
-								i[#current_bucket,new_bucket_pos+out_count_row]=i[#current_bucket,bucket_ref_pos+count_row_idx];
-							);
-							if(keep_color,
-								copy(i[#current_bucket,new_bucket_pos+color_row],current_color,S);
-							);
-							if(assign_order_into_img,
-								i[#current_bucket,new_bucket_pos+out_bucket_pos_row]=current_bucket_count;
-							);
-						);
+					if(assign_order_into_img,
+						i[#current_bucket,bucket_ref_pos+hash_pos]=current_bucket_count;
 					);
 
 					new_bucket_pos+=final_first_bucket_collection_width_size;
@@ -5471,10 +5452,7 @@ foreach {
 				);
 
 				if(final_first_bucket_collection_width_size,
-					if(in_place
-					,resize(#current_bucket,final_first_bucket_collection_width_size,current_bucket_count,1,1,0);
-					,resize(#current_bucket,final_first_bucket_collection_width_size,current_bucket_count,1,1,-1);
-					);
+					resize(#current_bucket,final_first_bucket_collection_width_size,current_bucket_count,1,1,0);
 				);
 
 				offset_bucket=current_bucket+offset_bucket_size;
