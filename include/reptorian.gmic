@@ -5340,6 +5340,7 @@ foreach {
 
 		capm,secondary_hash_table_buckets_per_threads,bit_mask:=iM,(1<<cut(ceil(log2(sqrt(iM)))+1,4,13))-[0,1]
 		mean_value_of_bucket={ia#$ref_img*h#$ref_img}
+		possible_total={$mean_value_of_bucket*$hash_table_buckets_per_threads}
 
 		# Secondary: expected entries per secondary bucket (mean load / bucket count),
 		# plus ~2 sigma of Poisson spread, rounded up to a power of 2
@@ -5376,7 +5377,7 @@ foreach {
 				const B=$secondary_hash_table_initial_bucket_size;
 				const T0_bucket_size=$t0_init_bucket;
 				const process_mode=$process_mode;
-				const utilize_count_limit=iM#ref_img>$count_limit;
+				const utilize_count_limit=$possible_total>$count_limit;
 				const calc_total=$4||utilize_count_limit;
 				const keep_color=$amode&1;
 				const freq_first=$freq_first;
@@ -5565,9 +5566,10 @@ foreach {
 				);
 			);
 			end(
-				if($4,
+				if(calc_total,
 					merge(total_count,+);
-					set('total_count',total_count);
+					if(utilize_count_limit&&total_count>$count_limit,run('error exc_col_lim'););
+					if($4,set('total_count',total_count););
 				);
 			);
 			_0;
