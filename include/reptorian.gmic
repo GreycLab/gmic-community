@@ -4368,9 +4368,11 @@ foreach {
 
 				# T0 entries are now in the secondary table, so the hash column is no longer needed.
 				# Crop it (interpolation 0 keeps row/column positions and row capacity). Everything below uses merged_vector_size.
-				if(compact_t0&&count_per_current_level,
-					resize(#current_bucket,merged_vector_size,h(#current_bucket),1,1,0);
-					current_bucket_ins_pos=current_bucket_pos*merged_vector_size;
+				if(compact_t0,
+					if(count_per_current_level,
+						resize(#current_bucket,merged_vector_size,h(#current_bucket),1,1,0);
+						current_bucket_ins_pos=current_bucket_pos*merged_vector_size;
+					);
 				);
 
 				offset_bucket=current_bucket+offset_bucket_size;
@@ -4470,7 +4472,7 @@ foreach {
 
 				if(enable_resize,
 					if(current_bucket_pos,
-						resize(#current_bucket,hash2_pos,current_bucket_pos,1,1,0);
+						resize(#current_bucket,hash2_pos,current_bucket_pos,1,1,-1);
 					);
 				);
 
@@ -5383,7 +5385,8 @@ foreach {
 				const out_bucket_idx_row=1+keep_color*S+utilize_count;
 				const out_bucket_pos_row=out_bucket_idx_row+1;
 				const hash_pos=assign_order_into_img?out_bucket_pos_row:initial_internal_hash_table_width_size-1;
-				const final_first_bucket_collection_width_size=(assign_order_into_img||$amode)?out_bucket_idx_row+2*assign_order_into_img:0;
+				const final_first_bucket_collection_width_size=(assign_order_into_img||$amode)?out_bucket_idx_row+2*assign_order_into_img;
+				const apply_shift_adjustment=final_first_bucket_collection_width_size?final_first_bucket_collection_width_size!=initial_internal_hash_table_width_size;
 				const lut_img=$lut_img;
 				const nmax=$nmax;
 				const order_row_idx=out_bucket_idx_row;
@@ -5435,6 +5438,7 @@ foreach {
 
 					if(assign_order_into_img,
 						i[#secondary_hash_table_ind,current_secondary_ins_pos+secondary_order_row_idx]=current_bucket_count;
+						i[#current_bucket,bucket_ref_pos+hash_pos]=current_bucket_count;
 					);
 
 					if(utilize_count,
@@ -5443,16 +5447,18 @@ foreach {
 
 					secondary_insert_positions_list[secondary_hash_table_key]+=secondary_hash_table_width_size;
 
-					if(assign_order_into_img,
-						i[#current_bucket,bucket_ref_pos+hash_pos]=current_bucket_count;
+					if(apply_shift_adjustment,
+						copy(i[#current_bucket,new_bucket_pos],i[#current_bucket,bucket_ref_pos],final_first_bucket_collection_width_size);
 					);
 
 					new_bucket_pos+=final_first_bucket_collection_width_size;
 					bucket_ref_pos+=initial_internal_hash_table_width_size;
 				);
 
-				if(final_first_bucket_collection_width_size,
-					resize(#current_bucket,final_first_bucket_collection_width_size,current_bucket_count,1,1,0);
+				if(apply_shift_adjustment,
+					if(current_bucket_count,
+						resize(#current_bucket,final_first_bucket_collection_width_size,h(#current_bucket),1,1,-1);
+					);
 				);
 
 				offset_bucket=current_bucket+offset_bucket_size;
@@ -5489,7 +5495,7 @@ foreach {
 								secondary_insert_positions_list[secondary_hash_table_key]+=secondary_hash_table_width_size;
 
 								if(new_bucket_pos==wh(#current_bucket),
-									new_size=max(T0_bucket_size,h(#current_bucket)<<1);  # CHANGED (was B)
+									new_size=max(T0_bucket_size,h(#current_bucket)<<1);
 									resize(#current_bucket,final_first_bucket_collection_width_size,new_size,1,1,-1);
 								);
 								if(keep_color,
@@ -5524,7 +5530,7 @@ foreach {
 								if($amode,
 									current_bucket_dimension=wh(#current_bucket);
 									if(new_bucket_pos==current_bucket_dimension,
-										new_size=max(T0_bucket_size,h(#current_bucket)<<1);  # CHANGED (was B)
+										new_size=max(T0_bucket_size,h(#current_bucket)<<1);
 										resize(#current_bucket,final_first_bucket_collection_width_size,new_size,1,1,-1);
 									);
 									copy(i[#current_bucket,new_bucket_pos+color_row],current_color,S);
