@@ -4901,7 +4901,8 @@ rep_val2order:
 check isint(${1=1},-1,2)&&isint(${2=0},0,4)&&isbool(${3=1})&&isbool(${4=0})&&($4?1:($2||$1+1))
 
 # '4' behaves like '3' internally, only the palette layout changes to [count,value].
-freq_first,palette_set_mode:=ff=$2==4;ff,ff?3:$2 # palette_set_mode: 0=none, 1=value, 2=count, 3=value+count. User-facing 4 (count+value) is stored as 3 plus freq_first=1, which only reverses the column order, so same set.
+# palette_set_mode: 0=none, 1=value, 2=count, 3=value+count. User-facing 4 (count+value) is stored as 3 plus freq_first=1, which only reverses the column order, so same set.
+freq_first,palette_set_mode:=ff=$2==4;ff,ff?3:$2
 
 if same([${1-2},$4],0)||!l?1:same(expr('!s#x',l),1)
 	return
@@ -5322,7 +5323,7 @@ foreach {
 
 		# Per-thread unique counts (row t of ref_img summed) -> size of the id->order LUT
 		if $assign_order_into_img
-			nt,nmax,lut_img:=h#$ref_img,0,0
+			nt,nmax:=h#$ref_img,0
 			nmax={max(expr('sum(crop(#$ref_img,0,x,0,0,w#$ref_img,1,1,1))',$nt))}
 		fi
 
@@ -5351,13 +5352,12 @@ foreach {
 		t0_init_bucket={mu=$mean_value_of_bucket;1<<ceil(log2(max(min($capm,mu+3*sqrt(mu)),1)))}
 
 		secondary_hash_table_size={$cpus_to_use*$secondary_hash_table_buckets_per_threads}
-		grq_size={$capm*$hash_table_buckets_per_threads}
 
 		0x$secondary_hash_table_size
 
 		if $assign_order_into_img
-			$nmax,$nt,1,1,0
-			lut_img:=l-1
+			$nmax,$nt,1,1,0x2
+			lut_pos_img,lut_bkt_img:=l-[2,1]
 		fi
 
 		eval[$process_image_idx] :"begin(
@@ -5378,9 +5378,6 @@ foreach {
 				const T0_bucket_size=$t0_init_bucket;
 				const process_mode=$process_mode;
 				const calc_total=$4;
-				# LUT value rank*HTB+bucket_id must stay below 2^24. False (and compiled out) whenever
-				# the largest possible merged bucket (capm) cannot overflow it, independent of color count.
-				const check_lut=assign_order_into_img&&$capm*$hash_table_buckets_per_threads>$count_limit;
 				const keep_color=$palette_set_mode&1;
 				const freq_first=$freq_first;
 				const merge_color_row_idx=1+freq_first;
@@ -5390,12 +5387,13 @@ foreach {
 				const hash_pos=assign_order_into_img?out_bucket_pos_row:initial_internal_hash_table_width_size-1;
 				const final_first_bucket_collection_width_size=(assign_order_into_img||$palette_set_mode)?out_bucket_idx_row+2*assign_order_into_img;
 				const apply_shift_adjustment=final_first_bucket_collection_width_size?final_first_bucket_collection_width_size!=initial_internal_hash_table_width_size;
-				const lut_img=$lut_img;
 				const nmax=$nmax;
 				const order_row_idx=out_bucket_idx_row;
 
 				if(assign_order_into_img,
 					const secondary_order_row_idx=S;
+					const lut_pos_img=$lut_pos_img;
+					const lut_bkt_img=$lut_bkt_img;
 				);
 
 				if(utilize_count,
@@ -5483,7 +5481,9 @@ foreach {
 									i[#current_bucket,i[#secondary_hash_table_ind,color_pos+secondary_count_row_idx]]+=i[#offset_bucket,current_offset_bucket_pos-color_row_idx+count_row_idx];
 								);
 								if(assign_order_into_img,
-									i[#lut_img,lut_row+i[#offset_bucket,entry_pos+order_row_idx]]=i[#secondary_hash_table_ind,color_pos+secondary_order_row_idx]*offset_bucket_size+bucket_id;
+									lut_idx=lut_row+i[#offset_bucket,entry_pos+order_row_idx];
+									i[#lut_pos_img,lut_idx]=i[#secondary_hash_table_ind,color_pos+secondary_order_row_idx];
+									i[#lut_bkt_img,lut_idx]=bucket_id;
 								);
 							):(
 								if(current_secondary_ins_pos==wh(#secondary_hash_table_ind),
@@ -5512,7 +5512,9 @@ foreach {
 								if(assign_order_into_img,
 									i[#current_bucket,new_bucket_pos+out_bucket_pos_row]=current_bucket_count;
 									i[#secondary_hash_table_ind,current_secondary_ins_pos+secondary_order_row_idx]=current_bucket_count;
-									i[#lut_img,lut_row+i[#offset_bucket,entry_pos+order_row_idx]]=current_bucket_count*offset_bucket_size+bucket_id;
+									lut_idx=lut_row+i[#offset_bucket,entry_pos+order_row_idx];
+									i[#lut_pos_img,lut_idx]=current_bucket_count;
+									i[#lut_bkt_img,lut_idx]=bucket_id;
 								);
 
 								new_bucket_pos+=final_first_bucket_collection_width_size;
@@ -5557,14 +5559,15 @@ foreach {
 					total_count+=current_bucket_count;
 				);
 
-				# Exact test on the final merged bucket: largest LUT value is (count-1)*HTB+HTB-1 < count*HTB.
-				if(check_lut,
-					if(current_bucket_count*offset_bucket_size>$count_limit,
-						run('error err_lut_val_lim_exc');
-					);
+				# Merged size of this bucket (every level of this bucket has been read by now).
+				if(assign_order_into_img,
+					i[#ref_img,bucket_id]=current_bucket_count;
 				);
 			);
 			end(
+				if(assign_order_into_img,
+					resize(#ref_img,offset_bucket_size,1,1,1,-1);
+				);
 				if($4,
 					merge(total_count,+);
 					set('total_count',total_count);
@@ -5574,24 +5577,36 @@ foreach {
 			"
 
 		if $assign_order_into_img
-			# Keep only the LUT (created last); drop counter image, process image and secondary tables
-			rm[$ref_img--2]
-			lut_img=$ref_img
+			# Keep the per-bucket merged sizes (ref_img) and the two LUTs; drop process image and secondary tables
+			rm[{$ref_img+1}--3]
+			cnt_img=$ref_img
+			lut_pos_img,lut_bkt_img:=l-[2,1]
 
-			# Global-rank table: GRQ[rank_in_bucket*HB+bucket_id] = global order of appearance
-			$grq_size,1,1,1,0
-			grq_img:=l-1
+			# Every stored value below is a flat index < unique count, so one limit covers all of them.
+			U={is#$cnt_img}
+			if $U>$count_limit
+				error err_exc_ord_cnt
+			fi
+
+			# Exclusive prefix of merged bucket sizes: flat index of (bucket,rank) = prefix[bucket]+rank
+			+cumulate[$cnt_img] x
+			sub. [$cnt_img]
+			prefix_img:=l-1
+
+			# flat index -> global order of appearance
+			$U,1,1,1,0
+			flat_img:=l-1
 
 			+a[$HTB-$HTF] y
 			permute. yzcx
 			sort. +,x
 			eval. "begin(
-					const grq=$grq_img;
-					const HB=$hash_table_buckets_per_threads;
+					const flat=$flat_img;
+					const prefix=$prefix_img;
 					const bucket_id=w*(s-2);
 					const rank_idx=bucket_id+w;
 				);
-				i[#grq,i[#-1,rank_idx+x]*HB+i[#-1,bucket_id+x]]=x;
+				i[#flat,i[#prefix,i[#-1,bucket_id+x]]+i[#-1,rank_idx+x]]=x;
 				_0;
 				"
 
@@ -5599,8 +5614,12 @@ foreach {
 			else rm.
 			fi
 
-			# Compose in table domain: LUT[thread,id] -> global order (nmax*nt entries, not pixels)
-			map[$lut_img] [$grq_img]
+			# Compose in table domain: LUT[thread,id] -> flat index -> global order (nmax*nt entries, not pixels)
+			map[$lut_bkt_img] [$prefix_img]
+			add[$lut_pos_img] [$lut_bkt_img]
+			map[$lut_pos_img] [$flat_img]
+			lut_img=$lut_pos_img
+			rm[$lut_bkt_img,$prefix_img,$flat_img]
 
 			# Per-thread native gather. Thread 0 is already final (its local ids are the global order).
 			ord_img={$L0_process_img-1}
