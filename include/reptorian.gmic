@@ -4932,7 +4932,7 @@ else
 fi
 
 m __$0_init_vars:"
-	num_of_pixels,cpus_to_use,mt_mode,bitshift_factor,hash_table_buckets_per_threads,init_bucket_size,bit_mask,seed_0,seed_1,S,SH,coords_mode,L0_process_img:=\"
+	num_of_pixels,cpus_to_use,mt_mode,bitshift_factor,hash_table_buckets_per_threads,init_bucket_size,bit_mask,seed_0,seed_1,S,SH,offset_coords_mode,L0_process_img:=\"
 		num_of_pixels="$str_num_of_pixels";
 		cpus_to_use=cut(num_of_pixels>>16,1,"$_cpus");
 		mt_mode=cpus_to_use>1;
@@ -4944,9 +4944,9 @@ m __$0_init_vars:"
 		seed_1=$seed_range_0+((seed_0-$seed_range_0+v(1,$seed_diff))%($seed_diff+1));
 		init_bucket_size=1<<cut(ceil(log2(sqrt(num_of_pixels)/16)),1,7);
 		if(mt_mode&&(num_of_pixels>$dim_limit),run('DIMENSION_IMG<=(2^25)==F'));
-		coords_mode=mt_mode&&(num_of_pixels>$count_limit);
+		offset_coords_mode=mt_mode&&(num_of_pixels>$count_limit);
 		L0_process_img=$assign_order_into_img+2;
-		num_of_pixels,cpus_to_use,mt_mode,bitshift_factor,hash_table_buckets_per_threads,init_bucket_size,bit_mask,seed_0,seed_1,"$str_s",coords_mode,L0_process_img;
+		num_of_pixels,cpus_to_use,mt_mode,bitshift_factor,hash_table_buckets_per_threads,init_bucket_size,bit_mask,seed_0,seed_1,"$str_s",offset_coords_mode,L0_process_img;
 	\"
 	"
 
@@ -5080,10 +5080,10 @@ foreach {
 				const keep_color=$amode&1;
 				const secondary_hash_row_idx=assign_order_into_img?2+keep_color*S+utilize_count:internal_hash_table_width_size-1;
 				const secondary_hash_relative_pos=secondary_hash_row_idx-bucket_start_point;
-				const coords_mode=$coords_mode;
+				const offset_coords_mode=$offset_coords_mode;
 				const mode_3=mode==3;
 
-				if(coords_mode
+				if(offset_coords_mode
 				,const P_off=1<<24;
 				,const P_off=0;
 				);
@@ -5318,7 +5318,10 @@ foreach {
 			L0_process_img=$1
 		fi
 
-		HTB,HTF,ref_img,process_image_idx,cpus_to_use:=$L0_process_img+[1,$hash_table_buckets_per_threads],l-1,l,cut(is#-1>>13,1,min($_cpus,$hash_table_buckets_per_threads))
+		HTB,HTF,ref_img,process_image_idx,cpus_to_use,validate_assignment:="
+			sum_ref_img=is#-1;
+			validate_assignment=$offset_coords_mode&&$assign_order_into_img&&(sum_ref_img>$count_limit);
+			$L0_process_img+[1,$hash_table_buckets_per_threads],l-1,l+validate_assignment,cut(sum_ref_img>>13,1,min($_cpus,$hash_table_buckets_per_threads)),validate_assignment;"
 
 		# Per-thread unique counts (row t of ref_img summed) -> size of the id->order LUT
 		if $assign_order_into_img
@@ -5326,10 +5329,19 @@ foreach {
 			nmax={max(expr('sum(crop(#$ref_img,0,x,0,0,w#$ref_img,1,1,1))',$nt))}
 		fi
 
+		if $validate_assignment
+			100%,1,1,1,max(crop(#-1,x,0,0,1,h#-1,1,1));
+			min_possible_total={is#-1}
+			if $min_possible_total>$count_limit
+				error err_exc_ord_cnt
+			fi
+		fi
+
 		$cpus_to_use,1,1,1,"
+			const ref_img=$ref_img;
 			px=x;max_num=0;
-			while(px<w#-1,
-				max_number_of_possible_colors=sum(crop(#-1,px,0,0,0,1,h#-1,1,1));
+			while(px<w#ref_img,
+				max_number_of_possible_colors=sum(crop(#ref_img,px,0,0,0,1,h#ref_img,1,1));
 				if(max_number_of_possible_colors>max_num,
 					max_num=max_number_of_possible_colors;
 				);
@@ -5340,7 +5352,6 @@ foreach {
 
 		capm,secondary_hash_table_buckets_per_threads,bit_mask:=iM,(1<<cut(ceil(log2(sqrt(iM)))+1,4,13))-[0,1]
 		mean_value_of_bucket={ia#$ref_img*h#$ref_img}
-		possible_total={$mean_value_of_bucket*$hash_table_buckets_per_threads}
 
 		# Secondary: expected entries per secondary bucket (mean load / bucket count),
 		# plus ~2 sigma of Poisson spread, rounded up to a power of 2
@@ -5377,8 +5388,11 @@ foreach {
 				const B=$secondary_hash_table_initial_bucket_size;
 				const T0_bucket_size=$t0_init_bucket;
 				const process_mode=$process_mode;
-				const utilize_count_limit=$possible_total>$count_limit;
-				const calc_total=$4||utilize_count_limit;
+				const validate_assignment=$validate_assignment;
+				const calc_total=$4||validate_assignment;
+				# LUT value rank*HTB+bucket_id must stay below 2^24. False (and compiled out) whenever
+				# the largest possible merged bucket (capm) cannot overflow it, independent of color count.
+				const check_lut=assign_order_into_img&&$capm*$hash_table_buckets_per_threads>$count_limit;
 				const keep_color=$amode&1;
 				const freq_first=$freq_first;
 				const color_row=1+freq_first;
@@ -5392,8 +5406,10 @@ foreach {
 				const nmax=$nmax;
 				const order_row_idx=out_bucket_idx_row;
 
-				if(utilize_count_limit,
+				if(validate_assignment,
 					const count_limit=$count_limit;
+					remaining_count=0;
+					const remaining_limit=count_limit-$min_possible_total;
 				);
 
 				if(assign_order_into_img,
@@ -5559,17 +5575,31 @@ foreach {
 					total_count+=current_bucket_count;
 				);
 
-				if(utilize_count_limit,
-					if(total_count>count_limit,
-						run('error exc_col_lim');
+				if(validate_assignment,
+					remaining_count+=current_bucket_count-i[#k-1,bucket_id];
+					if(remaining_count>remaining_limit,
+						run('error err_exc_ord_cnt');
+					);
+				);
+
+				# Exact test on the final merged bucket: largest LUT value is (count-1)*HTB+HTB-1 < count*HTB.
+				if(check_lut,
+					if(current_bucket_count*offset_bucket_size>$count_limit,
+						run('error err_lut_val_lim_exc');
 					);
 				);
 			);
 			end(
-				if(calc_total,
+				if($4||validate_assignment,
 					merge(total_count,+);
-					if(utilize_count_limit&&total_count>$count_limit,run('error exc_col_lim'););
-					if($4,set('total_count',total_count););
+				);
+				if(validate_assignment,
+					if(total_count>count_limit,
+						run('error err_exc_ord_cnt');
+					);
+				);
+				if($4,
+					set('total_count',total_count);
 				);
 			);
 			_0;
