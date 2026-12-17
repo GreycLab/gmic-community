@@ -7279,7 +7279,7 @@ repeat $num_of_imgs {
 }
 
 foreach[$num_of_imgs--1] { eval da_freeze(#-1) }
-#@cli rep_sort_colors: _channel_a,_channel_b,_order={ 0=decreasing | 1=increasing },_copy_back={ -1=skip_unique_and_false | 0=false | true }
+#@cli rep_sort_colors: _channel_a,_channel_b,_order={ 0=decreasing | 1=increasing },_copy_back={ -1=skip_unique_and_false | 0=false | 1=true }
 #@cli : Sort pixels by their color throughout all channels.
 #@cli : Default values: '_channel_a=0','_channel_b=100%','_order=1','_copy_back=1'
 #@cli : $ sp , rep_sort_colors 0,100%,1
@@ -7287,121 +7287,125 @@ rep_sort_colors:
 check isfinite(${1=0})&&isfinite(${2=100%})&&isbool(${3=1})&&isint(${4=1},-1,1)
 
 c0,c1,is_increasing,copy_back=${1-4}
-use_reduced,copy_back_2_img:=$copy_back>[-1,0]
 
 old_status=${}
 
 foreach {
 	if whd<=1 continue fi
 
-	C0,C1,size_elt:=ds=s-1;sort(int([ispercentage($c0)?$c0*ds:$c0,ispercentage($c1)?$c1*ds:$c1])%s),s+$copy_back_2_img
+	C0,C1:=ds=s-1;sort(int([ispercentage($c0)?$c0*ds:$c0,ispercentage($c1)?$c1*ds:$c1])%s)
 
-	if $use_reduced
-		+rep_uniq_cols $copy_back # Reduce the number of colors to sort, and preserve counts of colors
+	# Sorting unique colors wins with few colors, sorting pixels directly wins with many.
+	# For copy_back=1, estimate which case we are in from a sample of pixels.
+	use_uniq:=$copy_back==0
+	if $copy_back>0
+		eval "
+			const M=min(whd,16384);
+			v=vector(#M);
+			repeat(M,k,
+				p=int(((k*0.6180339887498949)%1)*whd);
+				h=0;
+				repeat(s,c,h=h*257.0137+i[c*whd+p]);
+				v[k]=h;
+			);
+			v=sort(v);
+			distinct=1;
+			repeat(M-1,k,distinct+=v[k+1]!=v[k]);
+			T=whd/4;
+			distinct<T*(1-exp(-M/T));
+		"
+		use_uniq=${}
 	fi
 
-	permute. cyzx
-
-	1,{s#-1<<1},1,4 # Contains sections
+	has_freq:=$use_uniq&&$copy_back>0
+	if $use_uniq
+		+rep_uniq_cols $copy_back # With copy_back=1, frequencies are an extra last channel
+		if !$copy_back k. fi
+	fi
 
 	eval "
-		const size_elt=$size_elt;
-		const BM=(1<<24)-1;
-		const is_increasing=$is_increasing;
-		data=crop(#-2);
-		I[#-1,0]=[0,0,((s#-2-1)>>[24,0])&BM];
-		num_of_splits=1;
-		split_pos=0;
+		const N=whd;
+		const S=s;
+		const LIM=2^53;
+		const NR=$C1-$C0+1;
+		const NK=$copy_back>0?S-$has_freq:NR;
 
-		for(p=$C0,p<=$C1,++p,
-			if(!num_of_splits,break(););
-
-			end_point=split_pos+num_of_splits;
-			for(q=split_pos,q<end_point,++q,
-				s=I[#-1,q];
-				s0=s[0]<<24|s[1];
-				s1=s[2]<<24|s[3];
-
-				elt_pos=s0*size_elt;
-				nb_elts=s1-s0+1;
-
-				data=sort(data,is_increasing,elt_pos,nb_elts,size_elt,p);
+		# Replace values of v by their dense ranks, return number of distinct values.
+		dense(v)=(
+			repeat(N,k,pairs[2*k]=v[k];pairs[2*k+1]=k);
+			pairs=sort(pairs,1,0,N,2,0);
+			id=0;
+			last=pairs[0];
+			repeat(N,k,
+				pairs[2*k]!=last?(++id;last=pairs[2*k]);
+				v[pairs[2*k+1]]=id;
 			);
-
-			if(p==$C1,break());
-
-			temp=end_point;
-			num_of_splits=0;
-			for(q=split_pos,q<end_point,++q,
-				s=I[#-1,q];
-				n_s0=s0=s[0]<<24|s[1];
-				s1=s[2]<<24|s[3];
-
-				pt_c=s0*size_elt+p;
-
-				last_value=data[pt_c];
-
-				add_new_sect=0;
-
-				while(++s0<=s1,
-					pt_c+=size_elt;
-					current_value=data[pt_c];
-
-					current_value==last_value?(
-						add_new_sect=1;
-					):(
-						if(add_new_sect,
-							++num_of_splits;
-							v_n_s0=(n_s0>>[24,0])&BM;
-							v_n_s1=((s0-1)>>[24,0])&BM;
-							I[#-1,temp++]=[v_n_s0,v_n_s1];
-						);
-
-						n_s0=s0;
-						last_value=current_value;
-						add_new_sect=0;
-					);
-				);
-
-				if(add_new_sect,
-						++num_of_splits;
-						v_n_s0=(n_s0>>[24,0])&BM;
-						v_n_s1=((s0-1)>>[24,0])&BM;
-						I[#-1,temp++]=[v_n_s0,v_n_s1];
-				);
-			);
-
-			split_pos=end_point;
+			id+1;
 		);
 
-		copy(i[#-2,0],data);
+		data=crop();
+		pairs=vector(#2*N);
+		key=vector(#N);
+		r=vector(#N);
+		G=1;
+
+		# 1. Build a single key per pixel, whose order is the lexicographic order of channels.
+		#    When copying back, remaining channels are appended as tie-breakers,
+		#    so that the order is fully determined even with a partial channel range.
+		repeat(NK,j,
+			c=j<NR?$C0+j:(j-NR<$C0?j-NR:j);
+			off=c*N;
+			mn=inf; mx=-inf; is_integral=1;
+			repeat(N,k,
+				x=data[off+k];
+				mn=min(mn,x);
+				mx=max(mx,x);
+				is_integral*=x==round(x);
+			);
+
+			K=mx-mn+1;
+			if(is_integral&&K<=max(N,65536),
+				repeat(N,k,r[k]=data[off+k]-mn),
+				repeat(N,k,r[k]=data[off+k]);
+				K=dense(r);
+			);
+
+			if(G*K>=LIM,G=dense(key));
+			key=key*K+r;
+			G*=K;
+		);
+
+		# 2. One sort. The pixel index is packed in the low part of the key,
+		#    which makes the sort stable and gives us the permutation for free.
+		if(G*N>=LIM,G=dense(key));
+		if(!$is_increasing,key=G-1-key);
+		repeat(N,k,key[k]=key[k]*N+k);
+		key=sort(key);
+		repeat(N,k,key[k]=key[k]%N);
+
+		# 3. Gather all channels.
+		repeat(S,c,
+			off=c*N;
+			repeat(N,k,i[off+k]=data[off+key[k]]);
+		);
 	"
 
-	if $copy_back_2_img
-		rm.
-
-		permute. cyzx
-
-		s. c,-{s-1}
-		100%,1,1,2,>begin(pv=0;);cv=pv;nv=cv>>[24,0]&0xffffff;pv=cv+i#-1;nv;
-
-		eval[-3] "
-			current_color=I;
-			count=i#-2;
-			position_vector=I#-1;
-			position=position_vector[0]<<24|position_vector[1];
-			whd=whd#-4;
-			repeat(s,p,
-				copy(i[#0,position],current_color[p],count,1,0);
-				position+=whd;
+	# Expand sorted colors back according to their frequencies.
+	if $has_freq
+		rv # Put the image last, as it is the one to write into
+		eval "
+			const N=whd;
+			const S=s;
+			const M=whd#0;
+			cols=crop(#0);
+			pos=0;
+			repeat(M,k,
+				count=cols[S*M+k];
+				repeat(S,c,copy(i[c*N+pos],cols[c*M+k],count,1,0));
+				pos+=count;
 			);
-			_0;
 		"
-
-		k[0]
-	else
-		k..
-		permute cyzx
+		k.
 	fi
 }
 
