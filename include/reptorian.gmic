@@ -8326,10 +8326,19 @@ foreach {
 }
 
 uncommand cmd_vibrance,cmd_$0_adj
-#@cli rep_import_pal: `format,file_a....file_z : file_a...file_z
-#@cli : Import JASC-PAL Palette or Microsoft RIFF Palettes (.pal) or assumed RGB triplets. What is imported is automatically based on header
-#@cli : There can be as many files. This import file relative to your current directory.
-+rep_import_pal:
+#@cli rep_import_pal: *bytes_count,file_a....file_z : file_a...file_z
+#@cli : Import one or more color palettes from '.pal' files, as images of size Nx1x1x(bytes_per_color) (one pixel per color).
+#@cli : The file format is detected automatically from its content:
+#@cli : - JASC-PAL text palette.
+#@cli : - Microsoft RIFF binary palette.
+#@cli : - CorelDraw text palette (CMYK colors are converted to RGB).
+#@cli : - Anything else is read as raw binary entries of 'bytes_per_color' bytes each (e.g. StarCraft .pal), so the file size must be a multiple of that value.
+#@cli : For the raw case with the default of 3 bytes per color, an Adobe ACT file saved as .pal (772 bytes with a footer) is also handled, and the footer's color count is used.
+#@cli : 'bytes_per_color' only affects raw files. If given, it must be the first argument and written as '*N' (e.g. '*4'), followed by at least one filename.
+#@cli : Each filename is relative to the current directory. If it is not found, the extensions '.pal' and '.PAL' are tried.
+#@cli : If no file matches, the error message suggests the closest existing file names.
+#@cli : Each palette is appended to the image list and named after its file.
+#@cli : Note: Raw files are not validated beyond their size. A warning is printed if all values are <=63 (possible 6-bit VGA palette).
 check $#
 
 old_status=${}
@@ -8338,41 +8347,51 @@ $=files
 
 space,sep,newline:='\ ^\n'
 CRLF:=0xd,$newline
+B,visited=3,0
 
 repeat $#
 {
 	c_arg=${files{$>+1}}
-	0 => $c_arg
-	file_name={b}
 
-	rm.
+	if same('$c_arg',_'*',1)
+		check $#>1&&!$visited
+		B={`F='$c_arg';F[1,size(F)-1]`}
+		check isint($B,1)
+	else
+		0 => $c_arg
+		file_name={b}
 
-	a0,a1,a2=.pal,.PAL,.
+		rm.
 
-	success=0
-	repeat 3 {
-		l[] {
-			ib ${file_name}${a$>}
-			success=1
-			onfail
-				skip ,
+		a0,a1,a2=.pal,.PAL,.
+
+		success=0
+		repeat 3 {
+			l[] {
+				ib ${file_name}${a$>}
+				success=1
+				onfail
+					skip ,
+			}
+
+			if $success
+				break
+			fi
 		}
 
-		if $success
-			break
+		if !$success
+			closest_args=${rep_sug_args\ $c_arg,,1,75%,10%,1,30%,20%,20%,0,\",./\",,{:${rep_local_files\ $a0,$a1,$a2}}}
+			if !same('$closest_args','--0000e0')
+				error[0--1] "File '"$c_arg"' does not exist! Expected one of the files: "$closest_args
+			else
+				error[0--1] no_closest_match_found
+			fi
 		fi
-	}
 
-	if !$success
-		closest_args=${rep_sug_args\ $c_arg,,1,75%,10%,1,30%,20%,20%,0,\",./\",,{:${rep_local_files\ $a0,$a1,$a2}}}
-		if !same('$closest_args','--0000e0')
-			error[0--1] "File '"$c_arg"' does not exist! Expected one of the files: "$closest_args
-		else
-			error[0--1] no_closest_match_found
-		fi
+		__$0_process_file[-1]
 	fi
 
-	__$0_process_file[-1]
+	visited=1
 }
 
 status $old_status
@@ -8380,7 +8399,7 @@ __rep_import_pal_process_file:
 name_of_file={n}
 
 if same(crop(#-1,0,0,0,0,1,8,1,1),'JASC-PAL')
-
+	# Import JASC-PAL
 	if same(crop(#-1,0,8,0,0,1,2,1,1),[$CRLF])
 		split_parts=$CRLF
 	else
@@ -8441,8 +8460,19 @@ elif i[#-1,0]==_'\"'&&i[#-1,0x22]==0x20&&i[#-1,0x26]==0x20&&i[#-1,0x2a]==0x20&&i
 	permute yzcx
 	rm.. * 2.55 cmyk2rgb round
 else # Seen this pattern in other .pal file, so this is a fallthrough. Works for Starcraft .pal
-	if whd%3 error inval_file fi
-	resize 3,{whd/3},1,1,-1
+	if $B==3&&h==772
+		# Adobe ACT saved as .pal: 768 bytes of RGB + 4-byte footer (big-endian color count, transparent index) . Used for tools that exports act file as .pal.
+		act_colors={i[#-1,768]<<8|i[#-1,769]}
+		z 0,0,0,{(($act_colors>0&&$act_colors<=256)?$act_colors:256)*3-1}
+	elif whd%$B
+		error inval_file
+	fi
+
+	if iM<64
+		echo "File '"{n}"': all values are <=63, this may be a 6-bit VGA palette (values 0-63) and will look very dark. Multiply by 255/63 if so."
+	fi
+
+	resize $B,{whd/$B},1,1,-1
 	permute yzcx
 fi
 
