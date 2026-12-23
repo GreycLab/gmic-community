@@ -2169,164 +2169,50 @@ foreach {
 #@cli : 'foreach { if s==4 100%,100%,100%,1,255 a c fi }'
 rep_imgs2bcs_col:
 check V=abs([$*]);isint($1,-4,4)&&same(isint(V,0,4),1)&&max(histogram(V,5,0,4))==1&&$#<6
-
 old_status=${}
 
 eval "
-	V=expr('s#x',l);
-	if(!same(isint(V,1,5),1),
-		run('error same(isint(expr(\'s#x\',l),1,5),1)==F');
+	if(!same(isint(expr('s#x',l),1,5),1),
+		run('error rep_imgs2bcs_col: inputs must have 1 to 5 channels');
 	);
-	same(V,V[0]);
 	"
 
-is_all_imgs_sss,F,use_cmyk_mode:=${},l-1,(('$1')[0])==(_'-')
+use_cmyk_mode:=(('$1')[0])==(_'-')
 
-if $is_all_imgs_sss
-	eval "
-		const gap=l-1;
-		const use_cmyk_mode=$use_cmyk_mode;
-		const S=s#0;
+eval "
+	convert(pre,cs,ind) = (
+		cs==1?run(pre,'rep_img2gray[',ind,']'):
+		cs==2?run(pre,'rep_img2graya[',ind,']'):
+		cs==3?run(pre,'rep_img2rgb[',ind,']'):
+		cs==5?run(pre,'rep_img2cmyka[',ind,']'):
+		$use_cmyk_mode?run(pre,'rep_img2cmyk[',ind,']'):
+		               run(pre,'rep_img2rgba[',ind,']');
+	);
 
-		ind0=0;
-		ind1=gap;
+	Sc=abs([$*])+1;
+	S0=Sc[0];
+	swap_pos=vector(#l);
 
-		Sc=[$*];
-		Sc[0]=abs(Sc[0]);
-		++Sc;
-
-		found_same=0;
-
-		if(use_cmyk_mode
-		,img2mode='+rep_img2cmyk';
-		,img2mode='+rep_img2rgba';
-		);
-
-		repeat(size(Sc),p,
-			q=Sc[p];
-
-			if(q==S&&!(use_cmyk_mode&&q==4),
-				new_ind0=(p+1)*l;
-				run('move[',ind0,'-',ind1,'] ',new_ind0);
-				ind0=new_ind0-l;
-				ind1=ind0+gap;
-				found_same=1;
-				continue();
-			);
-
-			q==1?(
-				run('+rep_img2gray[',ind0,'-',ind1,']');
-			):
-			q==2?(
-				run('+rep_img2graya[',ind0,'-',ind1,']');
-			):
-			q==3?(
-				run('+rep_img2rgb[',ind0,'-',ind1,']');
-			):
-			q==4?(
-				run(img2mode,'[',ind0,'-',ind1,']');
-			):
-			q==5?(
-				run('+rep_img2cmyka[',ind0,'-',ind1,']');
+	repeat(size(Sc)-1,p,
+		S=Sc[p+1];
+		repeat(size(swap_pos),q,
+			s#q==S&&!($use_cmyk_mode&&S==4)?(
+				swap_pos[q]=l();
+				convert('+',S0,q);
+			):(
+				convert('+',S,q);
 			);
 		);
+	);
 
-		found_same;"
-
-	if !${}
-		rm[0-$F]
-	fi
-
-else
-	eval "
-		const use_cmyk_mode=$use_cmyk_mode;
-
-		if(use_cmyk_mode
-		,img2mode='rep_img2cmyk';
-		,img2mode='rep_img2rgba';
+	repeat(size(swap_pos),q,
+		swap_pos[q]?(
+			run('rv[',q,',',swap_pos[q],']');
+		):(
+			s#q!=S0||($use_cmyk_mode&&S0==4)?convert(' ',S0,q);
 		);
-
-		Sc=[$*];
-		Sc[0]=abs(Sc[0]);
-		++Sc;
-
-		use_move=move_pos=vector(#l);
-		p=0;
-		while(++p<size(Sc),
-			S=Sc[p];
-			repeat(l,q,
-				s=s#q;
-				s==S&&!(use_cmyk_mode&&s==4)?(
-					move_pos[q]=l();
-					use_move[q]=1;
-				):(
-					S==1?(
-						run('+rep_img2gray[',q,']');
-					):
-					S==2?(
-						run('+rep_img2graya[',q,']');
-					):
-					S==3?(
-						run('+rep_img2rgb[',q,']');
-					):
-					S==4?(
-						run('+',img2mode,'[',q,']');
-					):
-					S==5?(
-						run('+rep_img2cmyka[',q,']');
-					);
-				);
-			);
-		);
-
-		S=Sc[0];
-		p=l;
-		while(p--,
-			q=p;
-			s=s(#p);
-			if(use_move[p],
-				run('mv[',p,'] ',move_pos[p]);
-				q=move_pos[p]-1;
-			);
-			if(s!=S||(use_cmyk_mode&&s==4),
-				use_move[p]?(
-					S==1?(
-						run('+rep_img2gray[',q,']');
-					):
-					S==2?(
-						run('+rep_img2graya[',q,']');
-					):
-					S==3?(
-						run('+rep_img2rgb[',q,']');
-					):
-					S==4?(
-						run('+',img2mode,'[',q,']');
-					):
-					S==5?(
-						run('+rep_img2cmyka[',q,']');
-					);
-					run('mv[-1] ',p);
-				):(
-					S==1?(
-						run('rep_img2gray[',p,']');
-					):
-					S==2?(
-						run('rep_img2graya[',p,']');
-					):
-					S==3?(
-						run('rep_img2rgb[',p,']');
-					):
-					S==4?(
-						run(img2mode,'[',p,']');
-					):
-					S==5?(
-						run('rep_img2cmyka[',p,']');
-					);
-				);
-			);
-		);
-		"
-fi
+	);
+	"
 
 u $old_status
 #@cli rep_img2gray: _is_cmyk_mode
