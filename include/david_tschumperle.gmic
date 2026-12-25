@@ -847,6 +847,343 @@ mc_pendraw:
 
 #@gui _<i>Ronounours</i>
 
+#@gui Fungi Fiber Bubbles : fx_fungi_fiber_bubbles, fx_fungi_fiber_bubbles(0)
+#@gui : Description = note{"<span color="#EE5500"><b>Description:</b></span> \
+# Generates lichen- or fungi-like fiber and bubble structures from an image. \
+# This is a G'MIC adaptation of the \
+# <a href="https://www.filterforge.com/filters/12898.html">Fungi : FiberBubbles 0</a> \
+# FilterForge filter, by Ramlyn.
+#@gui : "}, sep = separator()
+#@gui : note = note("<small><span color="#CC3300"><b>Composition:</b></span></small>")
+#@gui : Alpha Source = ~choice{6,"Cells","Stones","Chaffs","Inverted Cells","Inverted Stones",
+#@gui : "Inverted Chaffs","Cells Diff Inv Stones","Stones Diff Inv Stones","Cells Diff Inv Cells",
+#@gui : "Cells Outline Diff","Cells Outline Dodge","Cells Darken Diff Stones"}
+#@gui : Alpha Select = ~choice{"Red","Green","Blue","HSB Brightness","HLS Hue","HLS Lightness",
+#@gui : "HLS Saturation","Lab a","Lab b","Desaturate","Inverted Desaturate","Threshold 50%"}
+#@gui : Foreground = ~choice(1,"Raw Alpha Masked","Thresholded Alpha","Inverted Thresholded")
+#@gui : Blend Mode = ~choice{1,"Normal","Darken","Multiply","Color Burn","Linear Burn","Lighten",
+#@gui : "Screen","Color Dodge","Linear Dodge","Overlay","Soft Light","Hard Light","Vivid Light",
+#@gui : "Linear Light","Difference","Exclusion","Hue","Saturation","Color","Luminosity"}
+#@gui : sep = separator()
+#@gui : note = note("<small><span color="#CC3300"><b>Fibers &amp; Distortion:</b></span></small>")
+#@gui : Soften Image (%) = ~float(22,0,100)
+#@gui : Stretch (%) = ~float(78,0,100)
+#@gui : Scale (%) = ~float(74,0,100)
+#@gui : Fiber Density (%) = ~float(50,0,100)
+#@gui : Distortion Scale (%) = ~float(1,0,100)
+#@gui : Distortion (%) = ~float(34,0,100)
+#@gui : sep = separator()
+#@gui : note = note("<small><span color="#CC3300"><b>Surface &amp; Color:</b></span></small>")
+#@gui : Surface Radius (%) = ~float(20,0,100)
+#@gui : Surface Blend (%) = ~float(38,0,100)
+#@gui : Hue (%) = ~float(50,0,100)
+#@gui : Saturation (%) = ~float(50,0,100)
+#@gui : Lightness (%) = ~float(50,0,100)
+#@gui : Random Seed = ~int(1993,0,9999)
+#@gui : sep = separator()
+#@gui : note = note("<small>Author: <i>David Tschumperlé</i>, <i>adapted from Ramlyn</i>.      Latest Update: <i>2026/12/25</i>.</small>")
+fx_fungi_fiber_bubbles :
+  asrc,asel,fgm,bmode,soft,stretch,scale,fdens,dscale,dist,srad,sblend,hue,sat,light,seed=${1-16}
+  foreach {
+    orig_s:=s
+    if $orig_s==2" || "$orig_s==4
+      +channels[0] {s-1} nm. orig_a
+    fi
+    to_rgb[0]
+    ww,hh:=w#0,h#0
+
+    # Motion blur preprocessing (motionblur3 01)
+    mrad:=0.05*$soft%*min($ww,$hh)
+    if $mrad>0
+      +blur_linear[0] $mrad,{0.3*$mrad},30,1 nm. mblur
+    else
+      [0] nm. mblur
+    fi
+
+    # Fiber base layers (perlinnoise2 01..08, noisedistortion2 01..04, blend5 01..08)
+    w_start,w_end:=0.25+0.5*$fdens%,0.5+0.5*$fdens%
+    [mblur] nm. fb_a
+    _ffb_fiber_branch[fb_a] $ww,$hh,$scale%,$stretch%,47,$w_start,$w_end,$dscale%,$dist%,1.97,0.74,1.5,$seed,11,1
+    [mblur] nm. fb_b
+    _ffb_fiber_branch[fb_b] $ww,$hh,$scale%,$stretch%,10,$w_start,$w_end,$dscale%,$dist%,1.9,0.76,1.0,$seed,7,2
+    blend[fb_a] [fb_b],lighten,1,0 rm[fb_b]
+    [mblur] nm. fb_c
+    _ffb_fiber_branch[fb_c] $ww,$hh,$scale%,$stretch%,100,$w_start,$w_end,$dscale%,$dist%,2.1,0.7,0.75,$seed,3,1
+    [mblur] nm. fb_d
+    _ffb_fiber_branch[fb_d] $ww,$hh,$scale%,$stretch%,135,$w_start,$w_end,$dscale%,$dist%,2.0,0.75,0.5,$seed,1,1
+    blend[fb_c] [fb_d],lighten,1,0 rm[fb_d]
+    blend[fb_a] [fb_c],lighten,1,0 rm[fb_c]
+    nm[fb_a] fibers
+    _ffb_highpass[fibers] $srad,$sblend
+
+    # Lazy evaluation of Cells / Stones / Chaffs according to Alpha Source
+    need_c:=$asrc==0||$asrc==3||$asrc==6||$asrc>=8
+    need_s:=$asrc==1||$asrc==4||$asrc==6||$asrc==7||$asrc==11
+    need_h:=$asrc==2||$asrc==5
+    if $need_c
+      [mblur] nm. cells
+      _ffb_worley_layer[cells] $ww,$hh,0,$scale%,$srad,$sblend,{$seed+101}
+    fi
+    if $need_s
+      [mblur] nm. stones
+      _ffb_worley_layer[stones] $ww,$hh,1,$scale%,$srad,$sblend,{$seed+202}
+    fi
+    if $need_h
+      [mblur] nm. chaffs
+      _ffb_worley_layer[chaffs] $ww,$hh,2,$scale%,$srad,$sblend,{$seed+303}
+    fi
+
+    # Alpha Source routing (switch4 02)
+    if $asrc==0
+      [cells] nm. asrc_img
+    elif $asrc==1
+      [stones] nm. asrc_img
+    elif $asrc==2
+      [chaffs] nm. asrc_img
+    elif $asrc==3
+      +f[cells] "255 - i" nm. asrc_img
+    elif $asrc==4
+      +f[stones] "255 - i" nm. asrc_img
+    elif $asrc==5
+      +f[chaffs] "255 - i" nm. asrc_img
+    elif $asrc==6
+      +f[stones] "255 - i" blend. [cells],difference,1,0 nm. asrc_img
+    elif $asrc==7
+      +f[stones] "255 - i" blend. [stones],difference,1,0 nm. asrc_img
+    elif $asrc==8
+      +f[cells] "255 - i" blend. [cells],difference,1,0 nm. asrc_img
+    elif $asrc==9" || "$asrc==10
+      +f[cells] "255 - i" nm. inv_c
+      +blend[inv_c] [cells],darken,1,0 nm. b11
+      +blend[inv_c] [cells],difference,1,0 nm. b13
+      if $asrc==9
+        blend[b13] [b11],difference,1,0
+      else
+        blend[b13] [b11],dodge,1,0
+      fi
+      nm[b13] asrc_img rm[inv_c,b11]
+    else
+      +f[cells] "255 - i" nm. inv_c
+      +blend[inv_c] [cells],darken,1,0 nm. b11
+      +f[stones] "255 - i" blend. [stones],difference,1,0 nm. b10
+      blend[b10] [b11],difference,1,0
+      nm[b10] asrc_img rm[inv_c,b11]
+    fi
+
+    # Alpha Select extraction (switch4 01)
+    [mblur] nm. asel_img
+    _ffb_extract_alpha[asel_img] $asel
+
+    # SetAlpha + Threshold / Invert (setalpha2 01, threshold2 02, invert 03, switch4 03)
+    a[asrc_img,asel_img] c nm[asrc_img] fg
+    if $fgm==1
+      f[fg] "l = (0.2126*i0 + 0.7152*i1 + 0.0722*i2)*i3/65025;"\
+      " u = cut((l - 0.4)/0.2,0,1); t = u*u*(3 - 2*u); [i0,i1,i2,i3*t]"
+    elif $fgm==2
+      f[fg] "l = (0.2126*i0 + 0.7152*i1 + 0.0722*i2)*i3/65025;"\
+      " u = cut((l - 0.4)/0.2,0,1); t = u*u*(3 - 2*u);"\
+      " [255 - i0,255 - i1,255 - i2,i3*t]"
+    fi
+
+    # Hue / Saturation / Lightness adjustment (huesaturation 01)
+    if $hue!=50" || "$sat!=50" || "$light!=50
+      _ffb_hue_sat[fg] $hue,$sat,$light
+    fi
+
+    # Foreground over Fiber background (blend5 26)
+    if $bmode==18
+      +channels[fg] 3 nm. fg_a
+      +channels[fg] 0,2 rgb2hsl. channels. 0,1
+      +rgb2hsl[fibers] channels. 2
+      a[-2,-1] c hsl2rgb. a[-1,fg_a] c
+      blend[fibers] [-1],alpha,1,0 rm.
+    else
+      if $bmode<8
+        bname=${arg0\ $bmode,alpha,darken,multiply,burn,linearburn,lighten,screen,dodge}
+      elif $bmode<16
+        bname=${arg0\ {$bmode-8},add,overlay,softlight,hardlight,vividlight,linearlight,difference,exclusion}
+      else
+        bname=${arg0\ {$bmode-16},hue,saturation,color,lightness}
+      fi
+      blend[fibers] [fg],$bname,1,0
+    fi
+
+    # Final surface High Pass (highpass3 05, blend5 16)
+    _ffb_highpass[fibers] $srad,$sblend
+
+    if $orig_s==2" || "$orig_s==4
+      k[fibers,orig_a] a c
+    else
+      k[fibers]
+    fi
+  }
+
+# 'fmul' is the upper bound of the FilterForge scale range of the oriented noise (1 or 2).
+_ffb_fiber_branch :
+  fw,fh,fs,fst,fang,fws,fwe,fds,fdv,fdmin,fdmax,fcmin,fsd,fdvar,fmul=${1-15}
+  diag:=ceil(hypot($fw,$fh))+2
+  cpx:=max(2,0.018*exp(1.45*$fmul*$fs)*min($fw,$fh))
+  sx,sy:=$cpx*(1+4*$fst),$cpx/(1+1.5*$fst)
+  $diag,$diag,1,1
+  repeat 4 {
+    wk:=$fws+($fwe-$fws)*($>/3)
+    _ffb_perlin $diag,$diag,{max(1,$sx/2^$>)},{max(1,$sy/2^$>)},{$fsd+$>*17+$fdvar*3},{$fsd+$>*31+$fdvar*5}
+    n. 0,1 *. $wk
+    +[-2,-1]
+  }
+  n. 0,1
+  rotate. $fang,1,3,50%,50%
+  cx0,cy0:=int(($diag-$fw)/2),int(($diag-$fh)/2)
+  crop. $cx0,$cy0,{$cx0+$fw-1},{$cy0+$fh-1}
+  r. 100%,100%,1,3
+  *[-2,-1]
+  if $fdv>0
+    dscale_map:=$fdmin+$fds*($fdmax-$fdmin)
+    dcpx:=max(2,0.018*exp(1.45*$dscale_map)*min($fw,$fh))
+    damp:=0.06*$fdv*min($fw,$fh)
+    _ffb_perlin $fw,$fh,$dcpx,$dcpx,{$fsd+$fdvar*11},{$fsd+$fdvar*13} n. -$damp,$damp
+    _ffb_perlin $fw,$fh,$dcpx,$dcpx,{$fsd+$fdvar*19},{$fsd+$fdvar*23} n. -$damp,$damp
+    a[-2,-1] c
+    warp[0] [-1],1,1,3
+    rm.
+  fi
+  fscale:=$fcmin+$fs*(2-$fcmin)
+  ccpx:=max(2,0.018*exp(1.45*$fscale)*min($fw,$fh))
+  _ffb_perlin $fw,$fh,$ccpx,$ccpx,{$fsd+50+$fdvar*7},{$fsd+80+$fdvar*9}
+  n. 87,168
+  r. 100%,100%,1,3
+  blend[0] [-1],multiply,0.47,0
+  k[0]
+
+# Append a Perlin noise image, computed on a grid with about 8 samples per period.
+_ffb_perlin :
+  pw,ph,sx,sy,seedx,seedy=${1-6}
+  kx,ky:=max(1,int($sx/8)),max(1,int($sy/8))
+  cw,ch:=ceil(($pw-1)/$kx)+1,ceil(($ph-1)/$ky)+1
+  $cw,$ch,1,1 noise_perlin. {$sx*$cw*($pw-1)/($kx*$pw*($cw-1))},{$sy*$ch*($ph-1)/($ky*$ph*($ch-1))},1,$seedx,$seedy,0
+  if $kx>1" || "$ky>1 r. {($cw-1)*$kx+1},{($ch-1)*$ky+1},1,1,5 fi
+  crop. 0,0,{$pw-1},{$ph-1}
+
+# FilterForge radius range is [0,0.5] (relative), converted here to half as a G'MIC std.
+_ffb_highpass :
+  hrad,hblend=$1,$2
+  if $hrad>0" && "$hblend>0
+    rad:=0.25*$hrad%*min(w,h)
+    {w},{h},1,1,"max(i0#0,i1#0,i2#0)"
+    +blur. $rad,1
+    f.. "cut(127.5 + (i - i#2)*0.6,0,255)"
+    rm.
+    r. 100%,100%,1,3
+    blend[0] [-1],linearlight,$hblend%,0
+    k[0]
+  fi
+
+_ffb_worley_layer :
+  ww,hh,wmode,wscale,wsrad,wsblend,wsd=${1-7}
+  f0:=55.5556*exp(-1.45*(1.5+0.5*$wscale))
+  f1:=55.5556*exp(-1.45*(1.0+$wscale))
+  f2:=55.5556*exp(-1.45*(0.75+1.25*$wscale))
+  f3:=55.5556*exp(-1.45*(0.5+1.5*$wscale))
+  mdiv:=min($ww,$hh)
+  fmax:=max($f0,$f1,$f2,$f3)
+  gw,gh:=int($ww*$fmax/$mdiv)+4,int($hh*$fmax/$mdiv)+4
+  $gw,$gh,4,4,"cx = x - 1; cy = y - 1; sd = "$wsd" + z*17;
+    jx = sin(cx*127.1 + cy*311.7 + sd*74.7)*43758.5453;
+    jy = sin(cx*269.5 + cy*183.3 + sd*191.3)*43758.5453;
+    ja = sin(cx*419.2 + cy*371.9 + sd*283.1)*43758.5453;
+    th = 6.2831853*(ja - floor(ja));
+    [jx - floor(jx),jy - floor(jy),cos(th),sin(th)]"
+  m_def="freqs = ["$f0","$f1","$f2","$f3"]; invd = 1/"$mdiv"; nx = x*invd; ny = y*invd; vmax = 0;"
+  if $wmode==0
+    m_loop=" for (k = 0, k<4, ++k,
+        fr = freqs[k]; sx = nx*fr; sy = ny*fr; ix = floor(sx); iy = floor(sy);
+        d1 = 1e18;
+        for (dy = -1, dy<=1, ++dy, for (dx = -1, dx<=1, ++dx,
+            cx = ix + dx; cy = iy + dy; P = I(#1,cx + 1,cy + 1,k);
+            px = cx + P[0] - sx; py = cy + P[1] - sy;
+            dd = px*px + py*py;
+            dd<d1?(d1 = dd)
+        ));
+        v = cut(1 - sqrt(d1)*1.15,0,1);
+        v = cut((v - 0.5)*1.4 + 0.5,0,1); v>vmax?(vmax = v)
+      ); vmax"
+  elif $wmode==1
+    m_loop=" for (k = 0, k<4, ++k,
+        fr = freqs[k]; sx = nx*fr; sy = ny*fr; ix = floor(sx); iy = floor(sy);
+        d1 = 1e18; d2 = 1e18;
+        for (dy = -1, dy<=1, ++dy, for (dx = -1, dx<=1, ++dx,
+            cx = ix + dx; cy = iy + dy; P = I(#1,cx + 1,cy + 1,k);
+            px = cx + P[0] - sx; py = cy + P[1] - sy;
+            dd = px*px + py*py;
+            dd<d1?(d2 = d1; d1 = dd):(dd<d2?(d2 = dd))
+        ));
+        v = cut((sqrt(d2) - sqrt(d1))*1.35,0,1);
+        v = cut((v - 0.5)*1.4 + 0.5,0,1); v>vmax?(vmax = v)
+      ); vmax"
+  else
+    m_loop=" for (k = 0, k<4, ++k,
+        fr = freqs[k]; sx = nx*fr; sy = ny*fr; ix = floor(sx); iy = floor(sy);
+        d1 = 1e18; d2 = 1e18;
+        for (dy = -1, dy<=1, ++dy, for (dx = -1, dx<=1, ++dx,
+            cx = ix + dx; cy = iy + dy; P = I(#1,cx + 1,cy + 1,k);
+            px = cx + P[0] - sx; py = cy + P[1] - sy;
+            rx = px*P[2] + py*P[3]; ry = py*P[2] - px*P[3];
+            dd = rx*rx*0.42 + ry*ry*4.0;
+            dd<d1?(d2 = d1; d1 = dd):(dd<d2?(d2 = dd))
+        ));
+        v = k==0?cut((sqrt(d2) - sqrt(d1))*1.2,0,1):cut(1 - sqrt(d1)*1.2,0,1);
+        v = cut((v - 0.5)*1.4 + 0.5,0,1); v>vmax?(vmax = v)
+      ); vmax"
+  fi
+  m_expr=$m_def$m_loop
+  $ww,$hh,1,1,$m_expr
+  rm..
+  r. 100%,100%,1,3
+  *[-2,-1]
+  _ffb_highpass[0] $wsrad,$wsblend
+
+_ffb_extract_alpha :
+  asel=$1
+  if $asel<3
+    channels[0] $asel
+  elif $asel==3
+    rgb2hsv[0] channels[0] 2 *. 255
+  elif $asel==4
+    rgb2hsl[0] channels[0] 0 *. {255/360}
+  elif $asel==5
+    rgb2hsl[0] channels[0] 2 *. 255
+  elif $asel==6
+    rgb2hsl[0] channels[0] 1 *. 255
+  elif $asel==7
+    rgb2lab8[0] channels[0] 1
+  elif $asel==8
+    rgb2lab8[0] channels[0] 2
+  elif $asel==9
+    luminance[0]
+  elif $asel==10
+    luminance[0] f[0] "255 - i"
+  else
+    luminance[0] threshold[0] 127.5 *. 255
+  fi
+
+_ffb_hue_sat :
+  hval,sval,lval=$1,$2,$3
+  dh,ds,dl:=($hval-50)*3.6,($sval-50)/50,($lval-50)/50
+  +channels[0] 3 nm. hs_a
+  channels[0] 0,2
+  if $hval!=50" || "$sval!=50
+    rgb2hsl[0]
+    f[0] "h = (i0 + "$dh" + 360)%360;
+      s = "$ds"<0?i1*(1 + "$ds"):i1 + (1 - i1)*"$ds";
+      [h,cut(s,0,1),i2]"
+    hsl2rgb[0]
+  fi
+  if $lval!=50
+    f[0] $dl"<0?i*(1 + "$dl"):i + (255 - i)*"$dl
+  fi
+  c[0] 0,255
+  a[0,hs_a] c
+
 #@gui Dithering [Old] : fx_ditheredbw, fx_ditheredbw(0)
 #@gui : Description = note{"<span color="#EE5500"><b>Description:</b></span> \
 # Converts the image to 1-bit B&W using a dithering algorithm.
