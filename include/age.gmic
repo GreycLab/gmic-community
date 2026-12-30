@@ -1,0 +1,507 @@
+#@gmic
+#
+#  File        : age.gmic
+#                ( G'MIC commands file )
+#
+#  Description : G'MIC commands and filters by age.
+#
+#  Copyright   : Age
+#                ( https://discuss.pixls.us/u/age )
+#
+#  License     : CeCILL v2.0
+#                ( http://cecill.info/licences/Licence_CeCILL_V2-en.html )
+#
+#  This software is governed by the CeCILL  license under French law and
+#  abiding by the rules of distribution of free software.  You can  use,
+#  modify and/ or redistribute the software under the terms of the CeCILL
+#  license as circulated by CEA, CNRS and INRIA at the following URL
+#  "http://cecill.info".
+#
+#  As a counterpart to the access to the source code and  rights to copy,
+#  modify and redistribute granted by the license, users are provided only
+#  with a limited warranty  and the software's author,  the holder of the
+#  economic rights,  and the successive licensors  have only  limited
+#  liability.
+#
+#  In this respect, the user's attention is drawn to the risks associated
+#  with loading,  using,  modifying and/or developing or reproducing the
+#  software by the user in light of its specific status of free software,
+#  that may mean  that it is complicated to manipulate,  and  that  also
+#  therefore means  that it is reserved for developers  and  experienced
+#  professionals having in-depth computer knowledge. Users are therefore
+#  encouraged to load and test the software's suitability as regards their
+#  requirements in conditions enabling the security of their systems and/or
+#  data to be ensured and,  more generally, to use and operate it in the
+#  same conditions as regards security.
+#
+#  The fact that you are presently reading this means that you have had
+#  knowledge of the CeCILL license and that you accept its terms.
+#
+
+#@gui _<b>Testing</b>
+#--------------------
+#@gui age
+
+#@gui Ordered Dithering : fx_bayer_simple, fx_bayer_simple_preview
+#@gui : Matrix Size = choice(0,"2x2","4x4","8x8","16x16","32x32")
+#@gui : Bits per Channel = int(2,1,16)
+#@gui : Final Quantization = bool(1)
+#@gui : Linear Light = bool(0)
+fx_bayer_simple :
+  repeat $! l[$>]
+    bits={$1+1}
+    size={1<<$bits}
+    cells={$size*$size}
+    levels={1<<$2}
+    step={255/($levels-1)}
+
+    if $4 srgb2rgb fi
+
+    f "
+      c < 3 ? (
+        px = x % $size;
+        py = y % $size;
+        v = 0;
+        for (k = 0, k < $bits, ++k,
+          bx = (px >> k) & 1;
+          by = (py >> k) & 1;
+          bit = ((bx ^ by) << 1) | by;
+          v = (v << 2) | bit;
+        );
+        m = (v + 0.5) / $cells - 0.5;
+        val = i + m * $step;
+        $3 ? cut(round(val / $step) * $step, 0, 255) : val
+      ) : i
+    "
+
+    if $4 rgb2srgb fi
+  done done
+
+fx_bayer_simple_preview :
+  fx_bayer_simple $*
+
+#@gui Random Dithering : fx_random_dither, fx_random_dither_preview
+#@gui : Bits per Channel = int(2,1,16)
+#@gui : Monochrome Noise = bool(1)
+#@gui : Final Quantization = bool(1)
+#@gui : Linear Light = bool(0)
+#@gui : Random Seed = int(0,0,10000)
+fx_random_dither :
+  repeat $! l[$>]
+    levels={1<<$1}
+    step={255/($levels-1)}
+
+    if $4 srgb2rgb fi
+
+    srand $5
+    f "
+      c < 3 ? (
+        $2 ? (
+          h = sin(x * 12.9898 + y * 78.233 + $5 * 37.719) * 43758.5453;
+          m = (h - floor(h)) - 0.5;
+        ) : (
+          m = u(-0.5, 0.5);
+        );
+        val = i + m * $step;
+        $3 ? cut(round(val / $step) * $step, 0, 255) : val
+      ) : i
+    "
+
+    if $4 rgb2srgb fi
+  done done
+
+fx_random_dither_preview :
+  fx_random_dither $*
+
+#@gui Bicubic Resize (B, C) : fx_bicubic_bc, fx_bicubic_bc_preview
+#@gui : note = note("Cubic resizing with scaled kernel when downsampling.")
+#@gui : Longest Side (px) = int(800,1,16384)
+#@gui : Parameter B = float(0.0,0.0,1.0)
+#@gui : Parameter C = float(0.5,0.0,1.0)
+#@gui : Linear Gamma = bool(0)
+#@gui : sep = separator()
+#@gui : note = note("Default: Catmull-Rom B=0 C=0.5 - Others: Mitchell B=0.33 C=0.33 - B-Spline B=1 C=0")
+fx_bicubic_bc :
+  repeat $! l[$>]
+    if w>=h
+      nw={$1}
+      nh={max(1,round(h*$1/w))}
+    else
+      nh={$1}
+      nw={max(1,round(w*$1/h))}
+    fi
+
+    if $4 srgb2rgb fi
+
+    if $nw!=w
+      _fx_bicubic_1d_x $nw,$2,$3
+    fi
+
+    if $nh!=h
+      _fx_bicubic_1d_y $nh,$2,$3
+    fi
+
+    if $4 rgb2srgb fi
+  done done
+
+_fx_bicubic_1d_x :
+  nw=$1
+  B=$2
+  C=$3
+  p0={(6-2*$B)/6}
+  p2={(-18+12*$B+6*$C)/6}
+  p3={(12-9*$B-6*$C)/6}
+  q0={(8*$B+24*$C)/6}
+  q1={(-12*$B-48*$C)/6}
+  q2={(6*$B+30*$C)/6}
+  q3={(-$B-6*$C)/6}
+
+  input $nw,{h},{d},{s},"scale = w#0 / $nw; supp = scale > 1 ? scale : 1; rad = 2 * supp; cx = (x + 0.5) * scale - 0.5; x0 = ceil(cx - rad); x1 = floor(cx + rad); acc = 0; wsum = 0; for (ix = x0, ix <= x1, ++ix, t = abs(ix - cx) / supp; wt = t < 1 ? ($p0 + t*t*($p2 + t*$p3)) : (t < 2 ? ($q0 + t*($q1 + t*($q2 + t*$q3))) : 0); sx = cut(ix, 0, w#0 - 1); acc += i(#0, sx, y, z, c) * wt; wsum += wt; ); wsum != 0 ? acc / wsum : i(#0, cut(round(cx), 0, w#0 - 1), y, z, c)"
+  rm[0]
+
+_fx_bicubic_1d_y :
+  nh=$1
+  B=$2
+  C=$3
+  p0={(6-2*$B)/6}
+  p2={(-18+12*$B+6*$C)/6}
+  p3={(12-9*$B-6*$C)/6}
+  q0={(8*$B+24*$C)/6}
+  q1={(-12*$B-48*$C)/6}
+  q2={(6*$B+30*$C)/6}
+  q3={(-$B-6*$C)/6}
+
+  input {w},$nh,{d},{s},"scale = h#0 / $nh; supp = scale > 1 ? scale : 1; rad = 2 * supp; cy = (y + 0.5) * scale - 0.5; y0 = ceil(cy - rad); y1 = floor(cy + rad); acc = 0; wsum = 0; for (iy = y0, iy <= y1, ++iy, t = abs(iy - cy) / supp; wt = t < 1 ? ($p0 + t*t*($p2 + t*$p3)) : (t < 2 ? ($q0 + t*($q1 + t*($q2 + t*$q3))) : 0); sy = cut(iy, 0, h#0 - 1); acc += i(#0, x, sy, z, c) * wt; wsum += wt; ); wsum != 0 ? acc / wsum : i(#0, x, cut(round(cy), 0, h#0 - 1), z, c)"
+  rm[0]
+
+fx_bicubic_bc_preview :
+  fx_bicubic_bc $*
+
+#@gui Lanczos Resize : fx_lanczos_resize, fx_lanczos_resize_preview
+#@gui : note = note("Multi-lobe Lanczos resizing with scaled kernel when downsampling and Linear Gamma option.")
+#@gui : Longest Side (px) = int(800,1,16384)
+#@gui : Lobes (Taps) = choice(1,"Lanczos-2","Lanczos-3","Lanczos-4")
+#@gui : Linear Gamma = bool(0)
+fx_lanczos_resize :
+  repeat $! l[$>]
+    a={$2+2}
+
+    if w>=h
+      nw={$1}
+      nh={max(1,round(h*$1/w))}
+    else
+      nh={$1}
+      nw={max(1,round(w*$1/h))}
+    fi
+
+    if $3 srgb2rgb fi
+
+    if $nw!=w
+      _fx_lanczos_1d_x $nw,$a
+    fi
+
+    if $nh!=h
+      _fx_lanczos_1d_y $nh,$a
+    fi
+
+    if $3 rgb2srgb fi
+  done done
+
+_fx_lanczos_1d_x :
+  nw=$1
+  a=$2
+  input $nw,{h},{d},{s},"scale = w#0 / $nw; supp = scale > 1 ? scale : 1; rad = $a * supp; cx = (x + 0.5) * scale - 0.5; x0 = ceil(cx - rad); x1 = floor(cx + rad); acc = 0; wsum = 0; for (ix = x0, ix <= x1, ++ix, t = abs(ix - cx) / supp; wt = t < 1e-6 ? 1 : (t < $a ? ($a * sin(pi * t) * sin(pi * t / $a) / (pi * pi * t * t)) : 0); sx = cut(ix, 0, w#0 - 1); acc += i(#0, sx, y, z, c) * wt; wsum += wt; ); wsum != 0 ? acc / wsum : i(#0, cut(round(cx), 0, w#0 - 1), y, z, c)"
+  rm[0]
+
+_fx_lanczos_1d_y :
+  nh=$1
+  a=$2
+  input {w},$nh,{d},{s},"scale = h#0 / $nh; supp = scale > 1 ? scale : 1; rad = $a * supp; cy = (y + 0.5) * scale - 0.5; y0 = ceil(cy - rad); y1 = floor(cy + rad); acc = 0; wsum = 0; for (iy = y0, iy <= y1, ++iy, t = abs(iy - cy) / supp; wt = t < 1e-6 ? 1 : (t < $a ? ($a * sin(pi * t) * sin(pi * t / $a) / (pi * pi * t * t)) : 0); sy = cut(iy, 0, h#0 - 1); acc += i(#0, x, sy, z, c) * wt; wsum += wt; ); wsum != 0 ? acc / wsum : i(#0, x, cut(round(cy), 0, h#0 - 1), z, c)"
+  rm[0]
+
+fx_lanczos_resize_preview :
+  fx_lanczos_resize $*
+
+#@gui Spline Resize : fx_spline_resize, fx_spline_resize_preview
+#@gui : note = note("Spline36 / Spline64 resizing with scaled kernel when downsampling and Linear Gamma option.")
+#@gui : Longest Side (px) = int(800,1,16384)
+#@gui : Kernel = choice(0,"Spline36","Spline64")
+#@gui : Linear Gamma = bool(0)
+fx_spline_resize :
+  repeat $! l[$>]
+    if w>=h
+      nw={$1}
+      nh={max(1,round(h*$1/w))}
+    else
+      nh={$1}
+      nw={max(1,round(w*$1/h))}
+    fi
+
+    if $3 srgb2rgb fi
+
+    if $nw!=w
+      _fx_spline_1d_x $nw,$2
+    fi
+
+    if $nh!=h
+      _fx_spline_1d_y $nh,$2
+    fi
+
+    if $3 rgb2srgb fi
+  done done
+
+_fx_spline_1d_x :
+  nw=$1
+  if $2==0
+    input $nw,{h},{d},{s},"scale = w#0 / $nw; supp = scale > 1 ? scale : 1; rad = 3 * supp; cx = (x + 0.5) * scale - 0.5; x0 = ceil(cx - rad); x1 = floor(cx + rad); acc = 0; wsum = 0; for (ix = x0, ix <= x1, ++ix, t = abs(ix - cx) / supp; wt = t < 1 ? (((13/11 * t - 453/209) * t - 3/209) * t + 1) : (t < 2 ? (u = t - 1; ((-6/11 * u + 270/209) * u - 156/209) * u) : (t < 3 ? (u = t - 2; ((1/11 * u - 45/209) * u + 26/209) * u) : 0)); sx = cut(ix, 0, w#0 - 1); acc += i(#0, sx, y, z, c) * wt; wsum += wt; ); wsum != 0 ? acc / wsum : i(#0, cut(round(cx), 0, w#0 - 1), y, z, c)"
+  else
+    input $nw,{h},{d},{s},"scale = w#0 / $nw; supp = scale > 1 ? scale : 1; rad = 4 * supp; cx = (x + 0.5) * scale - 0.5; x0 = ceil(cx - rad); x1 = floor(cx + rad); acc = 0; wsum = 0; for (ix = x0, ix <= x1, ++ix, t = abs(ix - cx) / supp; wt = t < 1 ? (((49/41 * t - 6387/2911) * t - 3/2911) * t + 1) : (t < 2 ? (u = t - 1; ((-24/41 * u + 4032/2911) * u - 2328/2911) * u) : (t < 3 ? (u = t - 2; ((6/41 * u - 1008/2911) * u + 582/2911) * u) : (t < 4 ? (u = t - 3; ((-1/41 * u + 168/2911) * u - 97/2911) * u) : 0))); sx = cut(ix, 0, w#0 - 1); acc += i(#0, sx, y, z, c) * wt; wsum += wt; ); wsum != 0 ? acc / wsum : i(#0, cut(round(cx), 0, w#0 - 1), y, z, c)"
+  fi
+  rm[0]
+
+_fx_spline_1d_y :
+  nh=$1
+  if $2==0
+    input {w},$nh,{d},{s},"scale = h#0 / $nh; supp = scale > 1 ? scale : 1; rad = 3 * supp; cy = (y + 0.5) * scale - 0.5; y0 = ceil(cy - rad); y1 = floor(cy + rad); acc = 0; wsum = 0; for (iy = y0, iy <= y1, ++iy, t = abs(iy - cy) / supp; wt = t < 1 ? (((13/11 * t - 453/209) * t - 3/209) * t + 1) : (t < 2 ? (u = t - 1; ((-6/11 * u + 270/209) * u - 156/209) * u) : (t < 3 ? (u = t - 2; ((1/11 * u - 45/209) * u + 26/209) * u) : 0)); sy = cut(iy, 0, h#0 - 1); acc += i(#0, x, sy, z, c) * wt; wsum += wt; ); wsum != 0 ? acc / wsum : i(#0, x, cut(round(cy), 0, h#0 - 1), z, c)"
+  else
+    input {w},$nh,{d},{s},"scale = h#0 / $nh; supp = scale > 1 ? scale : 1; rad = 4 * supp; cy = (y + 0.5) * scale - 0.5; y0 = ceil(cy - rad); y1 = floor(cy + rad); acc = 0; wsum = 0; for (iy = y0, iy <= y1, ++iy, t = abs(iy - cy) / supp; wt = t < 1 ? (((49/41 * t - 6387/2911) * t - 3/2911) * t + 1) : (t < 2 ? (u = t - 1; ((-24/41 * u + 4032/2911) * u - 2328/2911) * u) : (t < 3 ? (u = t - 2; ((6/41 * u - 1008/2911) * u + 582/2911) * u) : (t < 4 ? (u = t - 3; ((-1/41 * u + 168/2911) * u - 97/2911) * u) : 0))); sy = cut(iy, 0, h#0 - 1); acc += i(#0, x, sy, z, c) * wt; wsum += wt; ); wsum != 0 ? acc / wsum : i(#0, x, cut(round(cy), 0, h#0 - 1), z, c)"
+  fi
+  rm[0]
+
+fx_spline_resize_preview :
+  fx_spline_resize $*
+
+#@gui Add Grain (YCbCr) : fx_art_film_grain1, fx_art_film_grain_preview1
+#@gui : note = note("Replicates ART (1.26.x) film grain with stronger presence in shadows, organic softness (~0.65px at 400 ISO), and 1:1 calibrated Strength scale in Rec. 709 YCbCr space.")
+#@gui : sep = separator()
+#@gui : ISO = int(400,25,6400)
+#@gui : Strength = float(50,0,100)
+fx_art_film_grain1 :
+  to_rgb[0]
+  /[0] 255.0
+
+  # 1. Explicit conversion from RGB to YCbCr Rec. 709 (Kr=0.2126, Kg=0.7152, Kb=0.0722)
+  f[0] "
+    R = i0; G = i1; B = i2;
+    Y  = 0.2126 * R + 0.7152 * G + 0.0722 * B;
+    Cb = (B - Y) / 1.8556;
+    Cr = (R - Y) / 1.5748;
+    [Y, Cb, Cr]
+  "
+
+  # 2. Radius calibrated for ART's organic softness (~0.65px at 400 ISO)
+  grain_radius={0.25+(log2(max($1,25)/25.0)*0.10)}
+
+  # 3. Generate multi-scale grain (75% soft primary grains + 25% micro-clumps)
+  [0] channels[1] 0
+  noise[1] 1,0
+  [1]
+  blur[1] {$grain_radius},1,1
+  blur[2] {$grain_radius*1.75},1,1
+  *[1] 0.75
+  *[2] 0.25
+  +[1] [2]
+  rm[2]
+
+  # Strictly center at zero mean and normalize standard deviation
+  -[1] {ia#1}
+  /[1] {sqrt(iv#1)+1e-6}
+
+  # 4. Perceptual L* tonal mask with peak shifted toward shadows (ART style)
+  [0] channels[2] 0
+  f[2] "
+    Y_srgb = cut(i, 0.0, 1.0);
+    Y_lin = Y_srgb <= 0.04045 ? Y_srgb / 12.92 : ((Y_srgb + 0.055) / 1.055)^2.4;
+    L_star = Y_lin > 0.008856 ? (1.16 * (Y_lin^(1.0/3.0)) - 0.16) : (9.033 * Y_lin);
+    L = cut(L_star, 0.0, 1.0);
+    # L^0.55 shifts the grain peak into shadows/dark midtones while preserving pure black
+    (sin(pi * (L^0.55)))^1.5
+  "
+
+  # 5. Modulate and apply grain to Y channel (Strength scale aligned 1:1 with ART)
+  *[1] [2]
+  rm[2]
+  *[1] {($2/100.0)*0.045}
+  f[0] "
+    Y  = i0 + i(#1);
+    Cb = i1;
+    Cr = i2;
+    [Y, Cb, Cr]
+  "
+  rm[1]
+
+  # 6. Explicit inverse conversion from YCbCr Rec. 709 to RGB
+  f[0] "
+    Y  = i0;
+    Cb = i1;
+    Cr = i2;
+    R = Y + 1.5748 * Cr;
+    B = Y + 1.8556 * Cb;
+    G = (Y - 0.2126 * R - 0.0722 * B) / 0.7152;
+    [cut(R,0,1), cut(G,0,1), cut(B,0,1)]
+  "
+
+  *[0] 255.0
+
+fx_art_film_grain_preview1 :
+  fx_art_film_grain1 $*
+
+#@gui Add Grain (Pure RGB) : fx_art_film_grain4, fx_art_film_grain_preview4
+#@gui : note = note("Replicates ART film grain working exclusively on the 3 native RGB channels, with perceptual L* tonal response, monochrome or colored grain, and adjustable chroma boost.")
+#@gui : sep = separator()
+#@gui : ISO = int(400,25,6400)
+#@gui : Strength = float(50,0,100)
+#@gui : Color Grain = float(0,0,100)
+#@gui : Color Boost = float(30,0,100)
+fx_art_film_grain4 :
+  to_rgb[0]
+  /[0] 255.0
+
+  # 1. Radius calibrated for ART's organic softness (~0.65px at 400 ISO)
+  grain_radius={0.25+(log2(max($1,25)/25.0)*0.10)}
+
+  # 2. Generate multi-scale grain directly on the 3 RGB channels (75% soft primary grains + 25% micro-clumps)
+  [0]
+  noise[1] 1,0
+  [1]
+  blur[1] {$grain_radius},1,1
+  blur[2] {$grain_radius*1.75},1,1
+  *[1] 0.75
+  *[2] 0.25
+  +[1] [2]
+  rm[2]
+
+  # Center each RGB channel at zero mean
+  sh[1] 0 -[2] {ia#2} /[2] {sqrt(iv#2)+1e-6} rm[2]
+  sh[1] 1 -[2] {ia#2} /[2] {sqrt(iv#2)+1e-6} rm[2]
+  sh[1] 2 -[2] {ia#2} /[2] {sqrt(iv#2)+1e-6} rm[2]
+
+  # 3. RGB correlation (0 = 100% correlated/achromatic, 100 = 100% independent/colored)
+  color_mix={$3/100.0}
+  w_corr={sqrt(1.0-$color_mix)}
+  w_ind={sqrt($color_mix)}
+
+  f[1] "
+    base = i0;
+    [
+      base * $w_corr + i0 * $w_ind,
+      base * $w_corr + i1 * $w_ind,
+      base * $w_corr + i2 * $w_ind
+    ]
+  "
+
+  # Re-normalize each RGB channel to exact standard deviation = 1
+  sh[1] 0 -[2] {ia#2} /[2] {sqrt(iv#2)+1e-6} rm[2]
+  sh[1] 1 -[2] {ia#2} /[2] {sqrt(iv#2)+1e-6} rm[2]
+  sh[1] 2 -[2] {ia#2} /[2] {sqrt(iv#2)+1e-6} rm[2]
+
+  # 4. Perceptual L* tonal mask with peak shifted toward shadows (ART style)
+  [0]
+  f[2] "
+    Y_srgb = cut(0.2126 * i0 + 0.7152 * i1 + 0.0722 * i2, 0.0, 1.0);
+    Y_lin = Y_srgb <= 0.04045 ? Y_srgb / 12.92 : ((Y_srgb + 0.055) / 1.055)^2.4;
+    L_star = Y_lin > 0.008856 ? (1.16 * (Y_lin^(1.0/3.0)) - 0.16) : (9.033 * Y_lin);
+    L = cut(L_star, 0.0, 1.0);
+    # L^0.55 shifts the grain peak into shadows/dark midtones while preserving pure black
+    (sin(pi * (L^0.55)))^1.5
+  "
+  channels[2] 0
+
+  # 5. Modulate and apply grain with Color Boost proportional to Color Grain
+  *[1] [2]
+  rm[2]
+
+  # Boost scales proportionally with active Color Grain ($3) (if Color Grain = 0, boost = 1.0)
+  boost_factor={1.0+(($4/100.0)*$color_mix)}
+  *[1] {($2/100.0)*0.045*$boost_factor}
+
+  +[0] [1]
+  c[0] 0,1
+  rm[1]
+
+  *[0] 255.0
+
+fx_art_film_grain_preview4 :
+  fx_art_film_grain4 $*
+
+#@gui Unsharp Mask Custom (YCbCr 709) 2 : fx_custom_unsharp, fx_custom_unsharp_preview(0)
+#@gui : Radius (Sigma) = float(2.0, 0.1, 20.0)
+#@gui : Amount = float(1.0, 0.0, 5.0)
+#@gui : Threshold = float(0.0, 0.0, 0.2)
+#@gui : Working Space (Y) = choice(0,"sRGB Gamma","Linear","ACEScct","Linear (Multiplicative USM)")
+#@gui : sep = separator()
+#@gui : Preview = choice("Processed Image","Original","Extracted Details Only")
+fx_custom_unsharp :
+  # 1. Manual conversion from RGB to YCbCr BT.709 (Full Range 0-255)
+  fill[0] "R=i0; G=i1; B=i2; Y=0.2126*R+0.7152*G+0.0722*B; Cb=-0.114572*R-0.385428*G+0.5*B+128; Cr=0.5*R-0.454153*G-0.045847*B+128; [Y,Cb,Cr]"
+
+  # Split channels on the stack: [0]=Y, [1]=Cb, [2]=Cr
+  split[0] c
+
+  # 2. Normalize Y [0] and convert to selected space (0: sRGB, 1: Linear, 2: ACEScct, 3: Linear Multiplicative)
+  fill[0] "y_n=max(0,i/255.0); lin=(y_n<=0.04045)?(y_n/12.92):(((y_n+0.055)/1.055)^2.4); cct=(lin<=0.0078125)?(10.5402377416545*lin+0.0729055341958355):((log2(lin)+9.72)/17.52); $4==0?y_n:(($4==1||$4==3)?lin:cct)"
+
+  # Create a blurred copy of Y (becomes image [3] at the bottom of the stack)
+  +blur[0] $1
+
+  # Detail calculation: Multiplicative branch ($4==3) vs Additive branch ($4!=3)
+  if $4==3
+    # Compute ratio: [3] = (Original [0] + eps) / (Blurred [3] + eps)
+    # Use cut() instead of clamp() to limit between 0.25 and 4.0 (+/- 2 stops)
+    #fill[3] "cut((i(#0)+0.0001)/(i+0.0001), 0.25, 4.0)"
+    fill[3] "(i(#0)+0.0001)/(i+0.0001)"
+
+    # Apply Threshold to the ratio (1.0 = no detail)
+    if $3>0
+      fill[3] "abs(i-1.0)>$3?i:1.0"
+    fi
+  else
+    # Compute additive details: [3] = Original [0] - Blurred [3]
+    sub[3] [0]
+    mul[3] -1
+
+    # Apply Threshold to details
+    if $3>0
+      fill[3] "abs(i)>$3?i:0"
+    fi
+  fi
+
+  # 3. Handle preview or recompose final image
+  if $5==2
+    # Show only details [3] over neutral gray (0.5)
+    keep[3]
+    if $4==3
+      # Center ratio (1.0 -> 0.0 -> 0.5) to make it visible like the other modes
+      sub[0] 1.0
+    fi
+    add[0] 0.5
+    mul[0] 255
+    cut[0] 0,255
+    to_rgb[0]
+  else
+    if $4==3
+      # Raise ratio to Amount ($2) and multiply Y [0]
+      fill[0] "i * (i(#3)^$2)"
+      remove[3]
+    else
+      # Multiply details [3] by Amount ($2) and add to Y [0]
+      mul[3] $2
+      add[0] [3]
+      remove[3]
+    fi
+
+    # Convert Y [0] back from selected space to sRGB (0-255)
+    fill[0] "val=i; lin=($4==1||$4==3)?val:((val<=0.155251141552511)?((val-0.0729055341958355)/10.5402377416545):(2.0^(val*17.52-9.72))); lin=max(0,lin); srgb=(lin<=0.0031308)?(12.92*lin):(1.055*(lin^(1.0/2.4))-0.055); y_out=($4==0)?val:srgb; y_out*255.0"
+    #cut[0] 0,255
+
+    # Merge [0]=Y, [1]=Cb, [2]=Cr and convert back to RGB
+    append[0,1,2] c
+    fill[0] "Y=i0; Cb=i1-128; Cr=i2-128; R=Y+1.5748*Cr; G=Y-0.187324*Cb-0.468124*Cr; B=Y+1.8556*Cb; [R,G,B]"
+    #cut[0] 0,255
+  fi
+
+fx_custom_unsharp_preview :
+  if $5==1 return fi
+  fx_custom_unsharp $*
+
+# (End of G'MIC custom commands)
