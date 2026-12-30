@@ -12385,7 +12385,22 @@ fi
 
 check same(isint([$items_counts],1),1)&&$1<=sum($items_counts)
 
-number_of_possible_combinations={([${_rep_rde_combination_sizes_from_right\ $1,$items_counts}])[0]}
+number_of_possible_combinations={"
+	items_count=["$items_counts"];
+	const number_of_sets_of_items=size(items_count);
+	const stride=$1+1;
+
+	ways=vector(#(number_of_sets_of_items+1)*stride);
+	ways[number_of_sets_of_items*stride]=1;
+	for(g=number_of_sets_of_items-1,g>=0,--g,
+		repeat(stride,n,
+			total=0;
+			repeat(min(items_count[g],n)+1,m,total+=ways[(g+1)*stride+n-m];);
+			ways[g*stride+n]=total;
+		);
+	);
+	ways[$1];
+	"}
 
 if $return_quantity
 	u $number_of_possible_combinations
@@ -12396,7 +12411,7 @@ if $number_of_possible_combinations>(1<<24) error exc_combin_size:$number_of_pos
 
 out_dim={v=vector(#3,1);v[$axis]=$number_of_possible_combinations;v}
 
-if $number_of_possible_combinations*$1>0x20000 nb_threads=$_cpus else nb_threads=1 fi
+if $number_of_possible_combinations*$1>0x20000 nb_threads={min($_cpus,$number_of_possible_combinations)} else nb_threads=1 fi
 
 $out_dim,$1
 
@@ -12559,94 +12574,57 @@ u {"
 #@cli : Return the lexicographic index in which this combination is found within all possible combinations of multi-set of possibly different size.
 #@cli : Author: Reptorian.
 rep_rde_combination_list2index:
-m __$0_args:${_rep_rde_validate_frequency\ $*}
-__$0_args um __$0_args
+check "isint($1,1)&&$#>$1+1"
 
-($item_count_groups) ($item_selection) sort. f. +max(i-j(-1),0)
+check "
+	args=[${2--1}];
+	const number_of_sets_of_items=$#-1-$1;
+	items_count=args[0,number_of_sets_of_items];
+	selection=args[number_of_sets_of_items,$1];
 
-index=0
-repeat w#-1 {
-	selection={i[#-1,$>]}
-	distance_from_right=${_rep_rde_combination_sizes_from_right\ {$<+1},{crop(#-2)}}
-	crop[-2] $selection,100%
-	set[-2] {i[#-2,0]-1},0
-	if !i[#-2,0]
-		crop[-2] 1,100%
-		set[-1] {[i[#-1,$>+1]-1,$>+1]}
-	fi
-	cut[-2] 0,{max($<,1)}
-	index+=V=[$distance_from_right];V[0]-V[$selection]
-}
-
-rm[-2,-1]
-u $index
-_rep_rde_combination_sizes_from_right:
-list_of_items_counts={vmin(reverse([${2--1}]),$1)}
-sum_items_counts={sum($list_of_items_counts)}
-check $sum_items_counts>=$1
-
-if $1==$sum_items_counts
-	u 1
-	return
-elif $1==1
-	u {expr('$#-x-1',$#-1)}
-	return
-fi
-
-post_insert_zero={"
-		V=["$list_of_items_counts"];
-		contain_1=items_count=0;
-		repeat(size(V),p,
-			items_count+=V[p];
-			if(items_count>=$1,
-				contain_1=items_count==$1;
-				break();
-			);
+	is_valid=same(isint(items_count,1),1)&&sum(items_count)>=$1&&same(isint(selection,0,number_of_sets_of_items-1),1);
+	if(is_valid,
+		used=vector(#number_of_sets_of_items);
+		repeat($1,p,
+			if(++used[selection[p]]>items_count[selection[p]],is_valid=0;break(););
 		);
-		contain_1;
-	"}
-
-($list_of_items_counts) +. 1
-+f. >begin(p=0;);x?(p+=i-1;):(p=i);p;
-
-eval. >"
-	begin(
-		const maximum_possible_distance=$#-2;
-		distance_from_right=vector(#maximum_possible_distance);
-		polynomial_multiplications_vector=vector(#is#-1);
-		last_size=last_position=position_insertion=started=0;
-		insert_distance_pos=size(distance_from_right);
-		insert_distance_mode=0;
 	);
-	started?(
-		p=last_position;
-		copy_length=i[#-2,x];
-		repeat(last_size,q,
-				copy(polynomial_multiplications_vector[position_insertion+q],polynomial_multiplications_vector[p],copy_length,1,0,-1);
-				++p;
-		);
-		if(!insert_distance_mode?(polynomial_multiplications_vector[position_insertion+$1]>1),
-			insert_distance_mode=1;
-		);
-		if(insert_distance_mode,
-			distance_from_right[--insert_distance_pos]=polynomial_multiplications_vector[position_insertion+$1];
-		);
-	):(
-		copy(polynomial_multiplications_vector[0],1,i,1,0);
-		started=1;
-	);
-	last_size=i;
-	last_position=position_insertion;
-	position_insertion+=i;
-	end(
-		set('distance_from_right',v2s(distance_from_right));
-		set('insert_distance_pos',insert_distance_pos);
-	);
+	is_valid;
 	"
 
-rm[-2,-1]
+u {"
+	args=[${2--1}];
+	const number_of_sets_of_items=$#-1-$1;
+	const size_result_vector=$1;
+	const stride=size_result_vector+1;
+	items_count=args[0,number_of_sets_of_items];
+	selection=args[number_of_sets_of_items,size_result_vector];
 
-u {[$distance_from_right][$insert_distance_pos,$#-2-$insert_distance_pos]}{`$post_insert_zero?',1'`}
+	ways=vector(#(number_of_sets_of_items+1)*stride);
+	ways[number_of_sets_of_items*stride]=1;
+	for(g=number_of_sets_of_items-1,g>=0,--g,
+		repeat(stride,n,
+			total=0;
+			repeat(min(items_count[g],n)+1,m,total+=ways[(g+1)*stride+n-m];);
+			ways[g*stride+n]=total;
+		);
+	);
+
+	selected=vector(#number_of_sets_of_items);
+	repeat(size_result_vector,p,++selected[selection[p]];);
+
+	index=0;
+	left=size_result_vector;
+	g=0;
+	while(left,
+		for(take=min(items_count[g],left),take>selected[g],--take,
+			index+=ways[(g+1)*stride+left-take];
+		);
+		left-=selected[g];
+		++g;
+	);
+	index;
+	"}
 #@cli rep_rde_npr_permutations: selected_count,item_0_count>=1,item_1_count,...,(_axis={x|y|z})
 #@cli : Generates all possible permutations of repeated distinct elements of different counts, and the total number of elements is equal to the selected_count.
 #@cli :
@@ -12665,7 +12643,28 @@ fi
 
 check same(isint([$items_counts],1),1)&&$1<=sum($items_counts)
 
-number_of_possible_permutations=${_rep_rde_npr_permutations_length\ $1,$items_counts}
+number_of_possible_permutations={"
+	quantity_of_items_in_group=vmin(["$items_counts"],$1);
+	const cardinality_of_groups=size(quantity_of_items_in_group);
+	dp=vector(#$1+1);
+
+	count_sequences(length)=(
+		fill(dp,k,!k);
+		repeat(cardinality_of_groups,h,
+			for(n=length,n>0,--n,
+				binom=1;
+				total=dp[n];
+				repeat(min(quantity_of_items_in_group[h],n),m,
+					binom=binom*(n-m)/(m+1);
+					total+=binom*dp[n-m-1];
+				);
+				dp[n]=total;
+			);
+		);
+		dp[length];
+	);
+	count_sequences($1);
+	"}
 
 if $return_quantity
 	u $number_of_possible_permutations
@@ -12676,7 +12675,7 @@ if $number_of_possible_permutations>(1<<24) error exc_combin_size:$number_of_pos
 
 out_dim={v=vector(#3,1);v[$axis]=$number_of_possible_permutations;v}
 
-if $number_of_possible_permutations*$1>0x20000 nb_threads=$_cpus else nb_threads=1 fi
+if $number_of_possible_permutations*$1>0x20000 nb_threads={min($_cpus,$number_of_possible_permutations)} else nb_threads=1 fi
 
 $out_dim,$1
 
@@ -12853,118 +12852,63 @@ u {"
 #@cli :
 #@cli : Author: Reptorian.
 rep_rde_npr_permutation_list2index:
-m __$0_args:${_rep_rde_validate_frequency\ $*}
-__$0_args um __$0_args
+check "isint($1,1)&&$#>$1+1"
 
-($item_count_groups,{narg($item_count_groups)}:;) dyn_img_ind={$!-1}
-{h#-1-1} => offset
-($item_selection) => item_selection final_item={i[#-1,w#-1-1]}
+check "
+	args=[${2--1}];
+	const number_of_sets_of_items=$#-1-$1;
+	items_count=args[0,number_of_sets_of_items];
+	selection=args[number_of_sets_of_items,$1];
 
-current_index=0
-repeat w#-1-1 {
-	old_index,new_index=0
-
-	selected_item={i[#-1,$>]}
-
-	drf,rf:=($selected_item+i[#$offset,$selected_item])+[0,1]
-
-	current_level={$<+1}
-
-	repeat $rf {
-		old_index=$new_index
-
-		[$dyn_img_ind]
-
-		current_value={i[#-1,$>]}
-		eval i[#-1,$>]==1?da_remove(#-1,$>):--i[#-1,$>]
-
-		if $>==$drf
-
-			if $current_value==1
-				if $>
-					eval copy(i[#$offset,$selected_item],-1,w#$offset-$selected_item,1,0,-1)
-				else
-					eval copy(i[#$offset,$selected_item],1,$selected_item+1,-1,0,-1)
-				fi
-			fi
-
-			rv[$dyn_img_ind,-1] rm. break
-		fi
-
-		da_size={da_size(#-1)}
-		new_index+=${_rep_rde_npr_permutations_length\ $current_level,{crop(#-1,0,0,0,0,1,$da_size,1,1)}}
-
-		rm.
-	}
-
-	current_index+=$old_index
-}
-
-u {$current_index+$final_item+i[#$offset,$final_item]}
-rm[$dyn_img_ind--1]
-_rep_rde_npr_permutations_length:
-(${2--1})
-eval. <"begin(
-		const sec_size=$1+1;
-		dp=vector(#sec_size);
-		dp[0]=1;
-	);
-	new_dp=vector(#sec_size,0);
-	repeat(sec_size,t,
-		if(!dp[0],continue(););
-		maxj=min(i,$1-t);
-		repeat(maxj+1,j,
-			comb=perm(j,t+j,0);
-			new_dp[t+j]+=comb*dp[t];
+	is_valid=same(isint(items_count,1),1)&&sum(items_count)>=$1&&same(isint(selection,0,number_of_sets_of_items-1),1);
+	if(is_valid,
+		used=vector(#number_of_sets_of_items);
+		repeat($1,p,
+			if(++used[selection[p]]>items_count[selection[p]],is_valid=0;break(););
 		);
 	);
-	dp=new_dp;
-	end(
-		set('{}',dp[$1]);
-	);
+	is_valid;
 	"
-rm.
-_rep_rde_validate_frequency:
-check "
-	const item_groups_and_selections_arg_count=$#-1;
-	const selected_count=$1;
-	const item_groups_set_cardinality=item_groups_and_selections_arg_count-selected_count;
-	const max_item_index=item_groups_set_cardinality-1;
 
-	if((item_groups_and_selections_arg_count-selected_count>=1)&&isint(selected_count,1),
-		item_group_and_selection=[${2--1}];
+u {"
+	args=[${2--1}];
+	const cardinality_of_groups=$#-1-$1;
+	const result_size=$1;
+	const last_result_indice=result_size-1;
+	selection=args[cardinality_of_groups,result_size];
+	quantity_of_items_in_group=vmin(args[0,cardinality_of_groups],result_size);
+	dp=vector(#result_size+1);
 
-		frequency_of_items_per_group=item_group_and_selection[0,item_groups_set_cardinality];
-		total_number_of_items_to_choose_from=sum(frequency_of_items_per_group);
-
-		if(total_number_of_items_to_choose_from>=selected_count,
-
-			selected_items=item_group_and_selection[item_groups_and_selections_arg_count-selected_count,selected_count];
-			amount_of_items=sum(frequency_of_items_per_group);
-
-			is_valid_items_freq=min(frequency_of_items_per_group)>=1;
-			is_valid_selected_items=same(isint(selected_items,0,max_item_index),1);
-
-			is_valid_items_freq&&is_valid_selected_items?(
-				is_all_ints_valid=1;
-				frequency_checker=vector(#item_groups_set_cardinality);
-
-				repeat(selected_count,p,
-					item_selected=selected_items[p];
-					if(++frequency_checker[item_selected]>frequency_of_items_per_group[item_selected],
-						is_all_ints_valid=0;
-						break();
-					);
+	count_sequences(length)=(
+		fill(dp,k,!k);
+		repeat(cardinality_of_groups,h,
+			for(n=length,n>0,--n,
+				binom=1;
+				total=dp[n];
+				repeat(min(quantity_of_items_in_group[h],n),m,
+					binom=binom*(n-m)/(m+1);
+					total+=binom*dp[n-m-1];
 				);
-
-				if(is_all_ints_valid,
-					set('A',v2s(vmin(frequency_of_items_per_group,selected_count)));
-					set('B',v2s(selected_items));
-					1; # <- Confirms all conditions is valid
-				);
+				dp[n]=total;
 			);
 		);
-	);"
+		dp[length];
+	);
+
+	index=0;
+	repeat(result_size,pos,
+		selected_item=selection[pos];
+		repeat(selected_item,g,
+			if(quantity_of_items_in_group[g],
+				--quantity_of_items_in_group[g];
+				index+=count_sequences(last_result_indice-pos);
+				++quantity_of_items_in_group[g];
+			);
+		);
+		--quantity_of_items_in_group[selected_item];
+	);
+	index;
+	"}
 #@cli rep_rde_compsel_perm: total_selection,number_of_item,(_axis={x|y|z}) : number_of_item,total_selection,(_axis={x|y|z})
 #@cli : Return all arrangements of `total_selection` items over `number_of_item` types
 #@cli : where each type appears at least once. By default, outputs an image.
