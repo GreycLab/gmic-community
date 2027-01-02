@@ -1,0 +1,2082 @@
+#@gmic
+#
+#  File        : miguel_pineau.gmic
+#                ( G'MIC commands file )
+#
+#  Description : G'MIC filters by Miguel Pineau (Embroidery, Papercraft).
+#
+#  Copyright   : Miguel Pineau
+#
+#  License     : CeCILL v2.0
+#                ( http://cecill.info/licences/Licence_CeCILL_V2-en.html )
+#
+#  This software is governed by the CeCILL  license under French law and
+#  abiding by the rules of distribution of free software.  You can  use,
+#  modify and/ or redistribute the software under the terms of the CeCILL
+#  license as circulated by CEA, CNRS and INRIA at the following URL
+#  "http://cecill.info".
+#
+#  As a counterpart to the access to the source code and  rights to copy,
+#  modify and redistribute granted by the license, users are provided only
+#  with a limited warranty  and the software's author,  the holder of the
+#  economic rights,  and the successive licensors  have only  limited
+#  liability.
+#
+#  In this respect, the user's attention is drawn to the risks associated
+#  with loading,  using,  modifying and/or developing or reproducing the
+#  software by the user in light of its specific status of free software,
+#  that may mean  that it is complicated to manipulate,  and  that  also
+#  therefore means  that it is reserved for developers  and  experienced
+#  professionals having in-depth computer knowledge. Users are therefore
+#  encouraged to load and test the software's suitability as regards their
+#  requirements in conditions enabling the security of their systems and/or
+#  data to be ensured and,  more generally, to use and operate it in the
+#  same conditions as regards security.
+#
+#  The fact that you are presently reading this means that you have had
+#  knowledge of the CeCILL license and that you accept its terms.
+#
+
+#@gui _<b>Testing</b>
+#@gui <i>Miguel Pineau</i>
+
+#
+# Embroidery: rebuild an image with thousands of stitches, on a piece of fabric (requires G'MIC >= 4.1).
+#
+# How it works:
+#   1. The image is simplified, and its colors are reduced to a few spools of thread.
+#   2. The main direction of the shapes is estimated everywhere, with smoothed structure tensors.
+#   3. Stitches are thrown at random positions. Each one follows the shapes, and stops where the color changes:
+#      stitches are long in quiet areas, and short around details.
+#   4. Stitches are drawn from the longest to the shortest one, as small cylinders. Their brightness depends on their
+#      direction, as for real shiny threads.
+#   5. Stitches and fabric are rendered as separate layers, that are merged if a flattened image is requested.
+#
+
+#@gui Embroidery : fx_embroidery, fx_embroidery_preview(0)
+#@gui : Description = note{"<span color="#FF7024"><b>Description:</b></span> \
+# Embroiders the image with colored threads that follow its shapes.
+#@gui : "}, sep = separator()
+#@gui : Stitch Type = choice("Thread Painting","Cross-Stitch")
+#@gui : sep = separator()
+#@gui : note = note("<small><span color="#FF5C40"><b>Threads:</b></span></small>")
+#@gui : Number of Colors = ~int(32,2,128)
+#@gui : Thread Width (%) = ~float(0.35,0.1,2)
+#@gui : Stitch Length (%) = ~float(2.5,0.5,10)
+#@gui : Stitch Density (%) = ~float(80,10,100)
+#@gui : Details (%) = ~float(60,0,100)
+#@gui : Irregularity (%) = ~float(30,0,100)
+#@gui : sep = separator()
+#@gui : note = note("<small><span color="#FF5C40"><b>Light:</b></span></small>")
+#@gui : Light Angle (deg.) = ~float(135,0,360)
+#@gui : Relief (%) = ~float(60,0,100)
+#@gui : Shininess (%) = ~float(50,0,100)
+#@gui : sep = separator()
+#@gui : note = note("<small><span color="#FF5C40"><b>Fabric:</b></span></small>")
+#@gui : Fabric = choice("Linen","Transparent")
+#@gui : Fabric Color = ~color(232,222,204)
+#@gui : Fabric Margin (%) = ~float(4,0,20)
+#@gui : sep = separator()
+#@gui : Output = choice("Flattened Image","Separate Layers")
+#@gui : note = note("<small><b>Note:</b> Settings that have no effect are grayed out. Sizes are relative to the \
+# largest image dimension. With <i>Cross-Stitch</i>, <i>Stitch Length</i> sets the size of the crosses. The preview \
+# is always flattened.</small>")
+#@gui : sep = separator()
+#@gui : note = note("<small>Author: <i>Miguel Pineau</i>.      Latest Update: <i>2027/01/01</i>.</small>")
+
+fx_embroidery :
+  # Sizes are percentages of the largest dimension of the image. A stitch is a row of 10 values:
+  # [drawing order,x,y,direction (x,y),length on each side of (x,y),color].
+  type,nb_colors,width,length,density,details,irregular=${1-7}
+  angle,relief,shine=${8-10}
+  fabric,fr,fg,fb,margin=${11-15}
+  separate=$16
+  density,details,irregular,relief,shine:=[$density,$details,$irregular,$relief,$shine]/100
+  foreach {
+    nm={n}
+    to_color split_opacity
+    has_alpha:=$!>1
+    if $has_alpha => rgb,alpha else => rgb {0,[w,h]},1,1,255 => alpha fi
+    c[rgb] 0,255
+    W,H:={rgb,[w,h]}
+    wmax:=max($W,$H)
+    R:=max(0.5,$width%*$wmax/2)  # Radius of a thread
+    L:=max($type?0:4*$R,$length%*$wmax)  # Maximum length of a stitch
+    M:=$margin%*$wmax
+
+    # Area to embroider: the fabric remains visible in the margin, and in the transparent parts of the image.
+    +f[alpha] "i>=128 && min(x,y,w - 1 - x,h - 1 - y)>="$M => area
+
+    srand 1  # Same stitches for the flattened image and for the separate layers
+    if $type  # Cross-stitch: one color for each cell of a regular grid
+      L:=max(3,0.4*$L)
+      w0,h0:=max(1,round([$W,$H]/$L))
+      +r[rgb] $w0,$h0,1,3,2 +r[area] $w0,$h0,1,1,2 => cells,inside
+      +colormap[cells] $nb_colors,1,1 index[cells] .,0,1 rm.
+      {2*$w0*$h0},1,1,10,"  # [order,x,y,direction (x,y),half-lengths,color]
+        k = x%(w/2); X = k%"$w0"; Y = int(k/"$w0");
+        second = x>=w/2;
+        C = I(#"$cells",X,Y);
+        ok = i(#"$inside",X,Y)>0.5;
+        sx = "$W/$w0"; sy = "$H/$h0";
+        l = 0.5*norm(sx,sy)*0.86;
+        [ ok?(second?1:2) + u(0.1):-1,(X + 0.5)*sx,(Y + 0.5)*sy,sx/norm(sx,sy),(second?-1:1)*sy/norm(sx,sy),l,l,C ]"
+      => stitches rm[cells,inside]
+      R:=max(0.7,0.13*$L)
+    else
+      +_$0_stitches[rgb,area] $nb_colors,$R,$L,$density,$details,$irregular => stitches
+    fi
+
+    # Draw the stitches.
+    +f[rgb] "0.7*I" => threads
+    +erode[area] {2*round($R)+1} *. {"$type?0:1"} => cover
+    mv[stitches] $!  # Images of a selection are always in the order of the list
+    _$0_draw[threads,cover,stitches] $R,{cos($angle°)},{-sin($angle°)},$relief,$shine,$irregular
+    rm[stitches,area]
+
+    # Weave the fabric, and cast the shadow of the threads on it.
+    if $fabric rm[rgb,alpha]
+      +*[cover] 255 a[threads,-1] c rm[cover] => {:$nm}
+    else
+      p:=max(2,0.0035*$wmax)
+      srand 3
+      {[$W,$H]},1,1,g b. {$p/2},2 n. -1,1 => noise
+      {[$W,$H]},1,3,"
+        X = x/"$p" + 0.25*i(#"$noise",x,y); Y = y/"$p" + 0.25*i(#"$noise",y%h,x%h);
+        over = (floor(X) + floor(Y))%2;
+        a = sin(pi*(X - floor(X))); b = sin(pi*(Y - floor(Y)));
+        z = over?a^0.5*(0.55 + 0.45*b):b^0.5*(0.55 + 0.45*a);
+        s = i(#"$cover",x - "{1.5*$R*cos($angle°)}",y + "{1.5*$R*sin($angle°)}",0,0,1,1);
+        ["$fr,$fg,$fb"]*(0.66 + 0.36*z + 0.05*i(#"$noise",x,y))*(1 - 0.35*s)" c. 0,255 => cloth
+      rm[noise,rgb]
+      mv[alpha] $!  # Alpha must come after the colors when they are appended
+      if $separate
+        *[cover] 255 a[threads,cover] c
+        a[cloth,alpha] c
+        => "[threads]"{:$nm},"[fabric]"{:$nm}
+      else
+        f[cloth] "lerp(I,I(#"$threads"),i(#"$cover",x,y))"
+        rm[threads,cover]
+        if $has_alpha a[cloth,alpha] c else rm[alpha] fi
+        => {:$nm}
+      fi
+    fi
+  }
+
+fx_embroidery_preview :
+  fx_embroidery ${1--2},0
+
+  # Gray out the settings that have no effect (1: grayed, 2: enabled).
+  paint,linen:=[$1?1:2,$11?1:2]
+  u "{}{}{}_"$paint"{}{}_"$paint"{}_"$paint"{}{}{}{}{}{}_"$linen"{}{}"
+
+# Find the stitches of a thread painting. Selection is [rgb,area]. Return the list of stitches, sorted by drawing order.
+# $1 = Number of colors, $2 = Thread radius, $3 = Maximum length, $4 = Density, $5 = Details, $6 = Irregularity.
+_fx_embroidery_stitches :
+  W,H:={0,[w,h]}
+  wmax:=max($W,$H)
+  +bilateral[0] {max(0.5,$wmax*(0.0045-0.0035*$5))},{30-18*$5} => smooth
+  +r[smooth] {"vmax(1,round([w,h]*min(1,400/max(w,h))))"},1,3,2 colormap. $1,1,1 => pal
+
+  # Direction of the shapes: use the closest contours, or the ones farther away in quiet areas.
+  +norm[smooth] b. {$wmax*0.0015} structuretensors. => tensors
+  +b[tensors] {$wmax*0.02} +b[tensors] {$wmax*0.1}
+  b[tensors] {$wmax*0.004}
+  f[tensors] "I + 0.08*I(#-2) + 0.01*I(#-1) + [ 0,0,1e-4 ]" rm[-2,-1]
+  srgb2lab[smooth]
+
+  # Throw the stitches: start from a random point, and go forward on both sides along the direction of the shapes, until
+  # the color changes or the maximum length is reached.
+  i {round($4*3.2*$W*$H/(8*$2^2))},1,1,10,"
+    const L = "$3"; const R = "$2"; const irr = "$6"; const thr = "{22-14*$5}";
+    X = u(0,"$W"); Y = u(0,"$H");
+    T = I(#"$tensors",X,Y);
+    ang = 0.5*atan2(2*T[1],T[0] - T[2]) + pi/2 + 0.5*irr*g*0.5;  # Along the contours
+    dx = cos(ang); dy = sin(ang);
+    C = I(#"$smooth",X,Y);
+    hmax = 0.5*L*(1 - 0.5*irr*u);
+    l1 = l2 = 0;
+    for (on = 1, on && l1<hmax, on?(l1+=R),
+      on = i(#1,X + (l1 + R)*dx,Y + (l1 + R)*dy)>0.5 && norm(I(#"$smooth",X + (l1 + R)*dx,Y + (l1 + R)*dy) - C)<thr);
+    for (on = 1, on && l2<hmax, on?(l2+=R),
+      on = i(#1,X - (l2 + R)*dx,Y - (l2 + R)*dy)>0.5 && norm(I(#"$smooth",X - (l2 + R)*dx,Y - (l2 + R)*dy) - C)<thr);
+    len = l1 + l2 + 2*R;
+    keep = i(#1,X,Y)>0.5 && u<4*R/len;  # Long stitches cover more: fewer are needed
+    [ keep?len*(0.6 + 0.8*u):-1,X,Y,dx,dy,l1,l2,C ]" => list
+  sort[list] -,x
+  nb:={list,"n = 0; for (k = 0, k<w, ++k, n+=i[k]>0); max(1,n)"}
+  z[list] 0,{$nb-1}
+
+  # Choose the spool of thread of each stitch.
+  +channels[list] 7,9 lab2srgb. index. [pal],0,1
+  j[list] .,0,0,0,7
+  k[list]
+
+# Draw stitches as small shiny cylinders. Selection is [threads,cover,stitches].
+# $1 = Radius, $2,$3 = Direction of the light, $4 = Relief, $5 = Shininess, $6 = Irregularity.
+_fx_embroidery_draw :
+  eval "
+    const R = "$1"; const lx = "$2"; const ly = "$3"; const relief = "$4"; const shine = "$5"; const irr = "$6";
+    srand(5);
+    for (n = 0, n<w#2, ++n,
+      S = I[#2,n];
+      S[0]>0?(
+        X = S[1]; Y = S[2]; dx = S[3]; dy = S[4]; l1 = S[5]; l2 = S[6];
+        C = [ S[7],S[8],S[9] ]*(1 + 0.12*irr*g);
+        r = R*(1 + 0.2*irr*u(-1,1));
+        phase = u(1);
+        aniso = 1 - (dx*lx + dy*ly)^2;  # Threads shine when they are perpendicular to the light
+        side = -dy*lx + dx*ly;
+        xa = X - l2*dx; xb = X + l1*dx; ya = Y - l2*dy; yb = Y + l1*dy;
+        e = 1.7*r + 1;
+        # Only visit the bounding box of the stitch. (s,t) are the coordinates of a pixel along and across the thread.
+        for (y = max(0,floor(min(ya,yb) - e)), y<=min(h#0 - 1,max(ya,yb) + e), ++y,
+          for (x = max(0,floor(min(xa,xb) - e)), x<=min(w#0 - 1,max(xa,xb) + e), ++x,
+            s = (x - X)*dx + (y - Y)*dy;
+            t = -(x - X)*dy + (y - Y)*dx;
+            o = s>l1?s - l1:s<-l2?-l2 - s:0;  # Distance beyond the end of the stitch
+            d = norm(o,t);
+            d<e?(
+              a = cut(r + 0.5 - d,0,1);
+              a<1?(I(#0,x,y)*=1 - 0.3*relief*(1 - a)*cut(1 - (d - r)/(0.7*r + 1),0,1));  # Contact shadow
+              a>0?(
+                q = cut(t/r,-1,1);
+                z = sqrt(max(0,1 - min(1,d/r)^2));
+                twist = sin(2*pi*(phase + (s + 0.9*t)/(2.6*r)));  # Strands of the thread
+                edge = cut((min(l1 - s,l2 + s) + r)/(3*r),0,1);  # A stitch sinks into the fabric at both ends
+                # Diffuse light on a cylinder, then highlight of a shiny thread.
+                lit = 1.08 + relief*(0.6*(z - 0.68) + 0.38*q*side + 0.09*twist*(r>1.2) - 0.3*(1 - edge));
+                spec = 220*shine^1.8*aniso^2*max(0,z*0.9 + 0.35*q*side)^4*(0.75 + 0.25*twist)*edge;
+                I(#0,x,y) = lerp(I(#0,x,y),C*lit + spec,a);
+                i(#1,x,y) = max(i(#1,x,y),a);
+              );
+            );
+          );
+        );
+      );
+    )"
+  c[0] 0,255
+
+#
+# Papercraft: rebuild an image as a stack of cut paper sheets (requires G'MIC >= 4.1).
+#
+# How it works:
+#   1. The image is simplified, then quantized into K tones, sorted by depth (or by lightness).
+#   2. Sheet k covers all the pixels whose tone index is >= k. Sheets are thus nested, as in a real stack of paper:
+#      each sheet extends below the ones above it, so there is never a hole between two sheets.
+#   3. Thin pieces are cut and glued inside each sheet, to restore the relief of the image (facets of a mountain, ...).
+#   4. Each sheet receives the shadow of all the sheets above it, with a length proportional to their height.
+#   5. The frame, if any, is an additional sheet with a rectangular window, put on top of the stack.
+#   6. If the image is a landscape, clouds, water, trees and grass are redrawn with generic paper shapes that take the
+#      position and the colors of the originals. They are put between the last sheet and the frame.
+#   7. With the style "Fine Collage", the photo is cut into thousands of flat pieces that follow its contours: large and
+#      smooth ones in quiet areas (sky, water), small ones around objects. Pieces are then distributed over the sheets.
+#   8. Sheets and shadows are rendered as separate layers, that are merged if a flattened image is requested.
+#
+
+#@gui Papercraft : fx_papercraft, fx_papercraft_preview(0)
+#@gui : Description = note{"<span color="#FF7024"><b>Description:</b></span> \
+# Rebuilds the image as a stack of cut paper sheets, lit from the side or from behind.
+#@gui : "}, sep = separator()
+#@gui : Style = choice(2,"Diorama","Lightbox","Fine Collage")
+#@gui : note = note("<small><b>Diorama:</b> few large sheets, landscapes are redrawn with paper \
+# shapes.<br><b>Lightbox:</b> dark sheets lit from behind.<br><b>Fine Collage:</b> many small pieces, that keep the \
+# shapes and the colors of the photo.</small>")
+#@gui : sep = separator()
+#@gui : note = note("<small><span color="#FF5C40"><b>Cutting:</b></span></small>")
+#@gui : Number of Sheets = ~int(10,2,12)
+#@gui : Stacking Order = ~choice("Automatic [Near in Front]","Bright Areas on Top","Dark Areas on Top")
+#@gui : Simplification (%) = ~float(15,0,100)
+#@gui : Object Details (%) = ~float(25,0,100)
+#@gui : Cuts Inside Each Sheet = ~int(2,0,4)
+#@gui : sep = separator()
+#@gui : note = note("<small><span color="#FF5C40"><b>Redrawn Elements:</b></span></small>")
+#@gui : Redraw Elements = ~choice("If a Landscape Is Detected","Always","Never")
+#@gui : Water Waves (%) = ~float(50,0,100)
+#@gui : Trees and Grass (%) = ~float(60,0,100)
+#@gui : sep = separator()
+#@gui : note = note("<small><span color="#FF5C40"><b>Paper:</b></span></small>")
+#@gui : Paper Colors = ~choice("From Image","Craft Palette")
+#@gui : Paper Grain (%) = ~float(20,0,100)
+#@gui : Edge Thickness (%) = ~float(0.08,0,1)
+#@gui : Frame Thickness (%) = ~float(0,0,20)
+#@gui : Frame Color = ~color(244,236,222)
+#@gui : sep = separator()
+#@gui : note = note("<small><span color="#FF5C40"><b>Light and Shadows:</b></span></small>")
+#@gui : Light Angle (deg.) = ~float(135,0,360)
+#@gui : Sheet Gap (%) = ~float(0.8,0,4)
+#@gui : Shadow Opacity (%) = ~float(60,0,100)
+#@gui : sep = separator()
+#@gui : note = note("<small><span color="#FF5C40"><b>Back Light [Lightbox Only]:</b></span></small>")
+#@gui : Front Color = ~color(14,22,58)_1
+#@gui : Back Color = ~color(255,240,205)_1
+#@gui : sep = separator()
+#@gui : Output = choice("Flattened Image","Separate Layers")
+#@gui : note = note("<small><b>Note:</b> Settings that have no effect are grayed out. Sizes are relative to the \
+# largest image dimension. The frame covers the borders of the image. The preview is always flattened.<br>Clouds, \
+# water, trees and grass are found from their colors: their settings have no effect if the photo has none. Set \
+# <i>Water Waves</i> or <i>Trees and Grass</i> to 0 to cut them like the rest.<br>With <i>Fine Collage</i>, fewer \
+# than 10 sheets also means fewer paper colors, <i>Cuts Inside Each Sheet</i> sets the relief of the small pieces, \
+# and only the water is redrawn. <i>Object Details</i> goes from simple geometric shapes (0) to the shapes of the \
+# photo (100).</small>")
+#@gui : sep = separator()
+#@gui : note = note("<small>Author: <i>Miguel Pineau</i>.      Latest Update: <i>2027/01/01</i>.</small>")
+
+fx_papercraft :
+  # Sizes are percentages of the largest dimension of the image. Main images used below:
+  #   rgb    : image to cut, at the working resolution   areas : masks of the sky, of the clouds and of the water
+  #   feat   : features used to sort pixels into tones   masks : one channel per sheet (the first one covers everything)
+  #   facets : flat pieces of the Fine Collage           ids   : index of the piece that covers each pixel
+  style,nb_sheets,order,simplify,details,nb_cuts=${1-6}
+  redraw,waves,density=${7-9}
+  craft_colors,grain,edge=${10-12}
+  frame,mr,mg,mb=${13-16}
+  angle,gap,opac=${17-19}
+  fr,fg,fb,br,bg,bb=${20-25}
+  separate=$26
+
+  # Automatic settings, to keep the interface simple.
+  min_piece:=0.5+$simplify/30       # Minimum size of the pieces: larger in a simpler image
+  soft:=$gap                        # Softness of the shadows: sheets that are far from each other cast soft shadows
+  clouds,tree_size,glow=50,12,50    # Size of the clouds, maximum height of the trees, strength of the glow
+  grass:=$density*2/3
+  fr,fg,fb:=vmax(1,[$fr,$fg,$fb])  # Null values are not allowed by the geometric interpolation of colors
+  br,bg,bb:=vmax(1,[$br,$bg,$bb])
+  fine,style:=$style==2,$style==1  # 'style' is then only used for the lightbox
+  if $style angle,craft_colors=135,0 fi  # Lightbox: the colors only come from the light
+  relief=0
+  if $fine  # Pieces are numerous: sheets are thinner, with a less visible edge
+    gap,soft,relief,nb_cuts:=0.75*$gap,0.7*$soft,0.5*$nb_cuts,0
+  fi
+
+  foreach {
+    nm={n}
+    pos=${-gui_layer_pos}
+    to_color split_opacity
+    has_alpha:=$!>1
+    if $has_alpha => rgb,alpha else => rgb fi
+    c[rgb] 0,255
+    W,H:={rgb,[w,h]}
+    dmax:=max($W,$H)
+
+    # Shapes are cut at a limited resolution (faster, and makes the preview consistent with the final result).
+    wratio:=min(1,{$fine?1600:1200}/$dmax)
+    if $wratio<1 r[rgb] {max(1,round($W*$wratio))},{max(1,round($H*$wratio))},1,3,2 fi
+    wmax:={rgb,max(w,h)}
+    collage:=$fine" && "$wmax>2
+
+    # Find the sky, the clouds and the water of a landscape. They are redrawn later, as additional pieces of paper. In
+    # the meantime, they are replaced by plain colors: no sheet is wasted for them.
+    landscape=0
+    has_areas:=$redraw<2" && "{rgb,min(w,h)>=16}
+    if $has_areas
+      l[rgb] { _$0_areas sky_ratio,cloud_ratio,water_ratio=${} => rgb,areas }
+      landscape:=$redraw==1" || "$sky_ratio>0.02
+      r[areas] {rgb,[w,h]},1,3,3
+      guided[areas] [rgb],{0.8%*$wmax},50
+      f[areas] "cut((i - 0.5)*3 + 0.5,0,1)"
+    fi
+    has_clouds,has_water,has_plants=0
+
+    # Fine collage: cut the photo into many flat pieces of paper, that keep its shapes and its colors.
+    if $collage
+      if $landscape +channels[areas] 2 else {rgb,[w,h]} fi => wmask
+      +l[rgb,wmask] {
+        _$0_facets {$simplify%},{2*$waves%},$min_piece,{$details%},$nb_sheets
+        k[facets,ids]
+      } => facets,ids
+      rm[wmask]
+      _$0_tone[facets] $craft_colors
+      {rgb,[w,h]},1,1 => backdrop
+      if $landscape f[backdrop] "max(i(#"$areas",x,y,0,0),i(#"$areas",x,y,0,1))" fi
+      landscape=0
+    fi
+
+    if $landscape
+      +r[rgb] 100% => photo
+      has_clouds:=$cloud_ratio>0.0005
+      has_water:=$waves" && "$water_ratio>0.002
+      has_plants:=$density>0
+      if $has_clouds
+        {rgb,[w,h]},1,4,"
+          V = I(#"$areas",x,y);
+          m = V[0]>0.9 && V[1]<0.05;
+          [ m*I(#"$rgb"),m ]" b. 6%
+        f[rgb] "V = I(#-1); i(#"$areas",x,y,0,0)>0.5 && V[3]>1e-4?[ V[0],V[1],V[2] ]/V[3]:I" rm.
+      fi
+      if $has_water
+        1,1,1,4 eval "
+          for (q = 0, q<wh#"$rgb", ++q, i[#"$areas",q + 2*wh#"$rgb"]>0.5?(I[#-1,0] = I[#-1,0] + [ I[#"$rgb",q],1 ]))"
+        f[rgb] "V = I(#-1,0,0); i(#"$areas",x,y,0,2)>0.5?[ V[0],V[1],V[2] ]/V[3]:I" rm.
+      fi
+    fi
+
+    # Simplify the image, and convert it to the color space used for the quantization.
+    simp:=$simplify%
+    [rgb] => feat
+    if $simp bilateral[feat] {$wmax*3%*$simp},{8+40*$simp} fi
+    srgb2lab[feat]
+    if !$order  # Automatic: the vertical position also counts, so that far and near areas are put on different sheets
+      {feat,[w,h]},1,1,"25*y/max(1,h - 1)" a[feat,-1] c
+    fi
+    progress 20
+
+    # Estimate the tones from a thumbnail: get more tones than needed, then merge the closest ones.
+    # Compared to a direct quantization, this keeps the small areas with a distinctive color (sun, snow, ...).
+    tratio:=min(1,256/$wmax)
+    +r[rgb,feat] {rgb,vmax(1,round([w,h]*$tratio))},1,100%,2 => trgb,tfeat
+    +colormap[tfeat] 24,1,0 => pal
+    +index[tfeat] [pal],0,0 => tind
+    {pal,w} => count
+    eval "for (q = 0, q<wh#"$tind", ++q, ++i[#"$count",i[#"$tind",q]])"
+    K:="
+      const nb_sheets = "$nb_sheets";
+      N = w#"$pal";
+      do (
+        dmin = inf;
+        for (a = 0, a<N, ++a,
+          for (b = a + 1, b<N, ++b,
+            D = I[#"$pal",a] - I[#"$pal",b];
+            N<=nb_sheets && !"$order"?(D[size(D) - 1]/=4);  # Do not split a flat color because of its position
+            d = norm(D);
+            d = N>nb_sheets?d*(min(i[#"$count",a],i[#"$count",b])/wh#"$tind")^0.2:d<3?d:inf;
+            d<dmin?(dmin = d; pa = a; pb = b);
+          );
+        );
+        dmin<inf?(
+          na = i[#"$count",pa];
+          nb = i[#"$count",pb];
+          I[#"$pal",pa] = (na*I[#"$pal",pa] + nb*I[#"$pal",pb])/max(1,na + nb);
+          i[#"$count",pa] = na + nb;
+          --N;
+          I[#"$pal",pb] = I[#"$pal",N];
+          i[#"$count",pb] = i[#"$count",N];
+        );
+      ,dmin<inf);
+      N"  # Can be lower than 'nb_sheets', for images with only a few colors
+    z[pal] 0,{$K-1}
+    rm[tind,count]
+
+    # Sort the tones, from the bottom sheet to the top one.
+    +index[tfeat] [pal],0,0 => tind
+    {pal,[w,h,d,s]} => spal
+    if $order
+      eval "
+        const K = "$K";
+        ranks = vector(#2*K,0);
+        for (k = 0, k<K, ++k,
+          ranks[2*k] = i(#"$pal",k,0,0,0)*("$order"==1?1:-1);
+          ranks[2*k + 1] = k;
+        );
+        ranks = sort(ranks,1,0,K,2);
+        for (k = 0, k<K, ++k, I[#"$spal",k] = I[#"$pal",ranks[2*k + 1]])"
+    else
+      l[pal,tind,spal] { _$0_order }
+    fi
+    index[tfeat,feat] [spal],0,0
+
+    # Get the color of each sheet (average color of the area, or predefined colors).
+    $K,1,1,3 => colors
+    eval "
+      const K = "$K";
+      acc = vector(#4*K,0);
+      for (q = 0, q<wh#"$trgb", ++q,
+        k = 4*i[#"$tfeat",q];
+        C = I[#"$trgb",q];
+        acc[k]+=C[0]; acc[k + 1]+=C[1]; acc[k + 2]+=C[2]; ++acc[k + 3];
+      );
+      for (k = 0, k<K, ++k,
+        n = max(1,acc[4*k + 3]);
+        I[#"$colors",k] = 10 + [ acc[4*k],acc[4*k + 1],acc[4*k + 2] ]/n*245/255;  # Real paper is never fully black
+      )"
+    if $craft_colors  # Give to each sheet the closest color of the palette that is not used yet
+      (156,243,220,194,201,179,219,91,147,108,58,36^\
+       192,233,195,155,130,95,160,138,162,132,102,72^\
+       199,218,161,120,103,69,82,135,114,88,92,63) => craft
+      +srgb2lab[colors,craft] => clab,plab
+      eval "
+        const K = "$K";
+        const P = w#"$craft";
+        sheet_done = vector(#K,0);
+        color_used = vector(#P,0);
+        repeat (K,
+          dmin = inf;
+          for (k = 0, k<K, ++k,
+            for (p = 0, p<P, ++p,
+              d = sheet_done[k] || color_used[p]?inf:norm((I[#"$clab",k] - I[#"$plab",p])*[ 1,0.5,0.5 ]);
+              d<dmin?(dmin = d; kmin = k; pmin = p);
+            );
+          );
+          sheet_done[kmin] = 1;
+          color_used[pmin] = 1;
+          I[#"$colors",kmin] = I[#"$craft",pmin];
+        )"
+      rm[craft,clab,plab]
+    fi
+    progress 35
+
+    # Cut the sheets: channel 'c' of 'masks' is the antialiased mask of sheet 'c+1' (sheet '0' covers everything).
+    sigma:=max(0.7,$wmax*1.2%*$simp)
+    {feat,[w,h]},1,{max(1,$K-1)},"i(#"$feat",x,y,0,0)>c" => masks
+    rm[feat,trgb,tfeat,tind,pal,spal]
+    b[masks] $sigma
+    apc[masks] "_$0_clean "{($wmax*$min_piece%)^2}
+    if $collage l[ids,masks] { _$0_snap } fi
+
+    # Cut thin pieces inside each sheet, to restore the relief of the image. 'cuts' contains the masks of the pieces,
+    # and 'tones' the color gains to apply to the color of the sheet.
+    S:=$K  # Number of sheets, without the frame
+    dsigma:=max(0.7,0.3*$sigma)
+    if $nb_cuts
+      +l[rgb,masks] { _$0_cuts $S,$nb_cuts,$dsigma,{(0.25*$wmax*$min_piece%)^2} } => cuts,tones
+      if $craft_colors" || "$style  # Only change the lightness of the paper
+        f[tones] "G = dot(I,[0.3,0.6,0.1]); [ G,G,G ]^"{$style?0.5:0.8}
+      fi
+    fi
+
+    # Find where to put the trees and the grass, and get their sizes and colors. This is done at a fixed resolution, so
+    # that the preview is close to the final result.
+    psize=640
+    nb_plants=0
+    if $has_plants
+      [photo] [areas]
+      r[-2,-1] {rgb,"vmax(1,round([w,h]*"{$psize/$wmax}"))"},1,100%,{$wmax>$psize?2:3}
+      l[-2,-1] {
+        _$0_forest
+        _$0_plant {$density%},{$psize*$tree_size%},{$grass%}
+        nb_plants=${}
+      } => plan
+      if $nb_plants" && "$craft_colors  # Use the greens of the palette
+        (36,58,108,147;72,102,132,162;63,92,88,114) => greens
+        eval "repeat (h#"$plan",k,
+          q = cut(int(norm(crop(#"$plan",4,k,3,1))/70 + 2*(i(#"$plan",3,k)%6)/6),0,3);
+          copy(i(#"$plan",4,k),[ i(#"$greens",q,0),i(#"$greens",q,1),i(#"$greens",q,2) ]))"
+        rm[greens]
+      fi
+      if $nb_plants" && "$style  # Dark silhouettes, lighter when they are far
+        eval "repeat (h#"$plan",k,
+          t = 0.05 + 0.3*(1 - i(#"$plan",0,k)/i(#"$plan",0,h#"$plan" - 1));
+          copy(i(#"$plan",4,k),["$fr,$fg,$fb"]^(1 - t)*["$br,$bg,$bb"]^t))"
+      fi
+    fi
+    rm[rgb]
+    if $wratio<1 r[masks] $W,$H,1,100%,3 fi
+    f[masks] "cut((i - 0.5)*"{$sigma/$wratio*sqrt(2*pi)}" + 0.5,0,1)"  # One pixel wide edges
+    if $collage
+      +l[facets,ids] {
+        _$0_relief {cos($angle°)},{-sin($angle°)},{max(1.2,0.45*$gap%*$wmax)},$soft,{min(1,$gap/0.3)}
+        k[relief]
+      } => relief_map
+      l[ids,backdrop,relief_map] { _$0_cast {cos($angle°)},{-sin($angle°)},{1.1*$gap%*$wmax},$soft }
+      rm[ids,backdrop]
+      r[facets,relief_map] $W,$H,1,100%,3 c[facets] 0,255
+    fi
+
+    # Add the frame, as the top sheet.
+    if $frame
+      $W,$H,1,1,"
+        const size = round("{$dmax*$frame%}");
+        min(x,y,w - 1 - x,h - 1 - y)<size"
+      if $K==1 rm[masks] => masks else a[masks,-1] c fi
+      1,1,1,3,["$mr,$mg,$mb"] a[colors,-1] x
+      K+=1
+    fi
+
+    progress 45
+
+    # Cast shadows: channel 'c' of 'shadows' is the shadow received by sheet 'c'.
+    lx,ly:=[cos($angle°),-sin($angle°)]  # Unit vector pointing to the light
+    if $style  # Lightbox: contact shadows only, and map of the light transmitted through the stack
+      +_$0_shadow[masks] 0,0,{$dmax*$soft%} => shadows
+      $W,$H,1,1,"1 - 0.15*((2*x/w - 1)^2 + (2*y/h - 1)^2)" => light
+      opac*=0.25
+    else
+      +_$0_shadow[masks] {-$dmax*$gap%*[$lx,$ly]},{$dmax*$soft%} => shadows
+    fi
+
+    # Prepare the paper texture and the paper edges.
+    _$0_paper {min(1536,$W)},{min(1536,$H)},{max(0.6,$dmax/1600)},$lx,$ly => paper
+    pw,ph:={paper,[w,h]}
+    thick:=$dmax*$edge%
+    +b[masks] {max(0.8,$thick)} => rims  # Edges thinner than one pixel are faded, not blurred
+
+    # Render sheets, from bottom to top.
+    repeat $K {
+      k=$>
+      progress {55+40*$k/$K}
+      c0:=max(0,$k-1)
+      if $k alpha="i(#"$masks",x,y,0,"$c0")" else alpha=1 fi
+      if $style
+        if $k
+          +b[light] {$dmax*0.6%} -. {$frame" && "$k==$K-1?1:1/($K-1)} max. 0  # No light goes through the frame
+          f[light] "lerp(i,i(#-1,x,y,0,0),i(#"$masks",x,y,0,"$c0"))" rm.
+        fi
+        # Light absorption is multiplicative (Beer-Lambert law): use a geometric interpolation of the colors.
+        t="cut(i(#"$light",x,y,0,0),0,1)"
+        color="(["$fr,$fg,$fb"]^(1 - "$t")*["$br,$bg,$bb"]^"$t")"
+      elif $collage" && "$k<$S
+        color="(I(#"$facets",x,y)*(1 - "{1.1*$relief*$opac%}"*i(#"$relief_map",x,y,0,0)) + "\
+          {12*$relief}"*i(#"$relief_map",x,y,0,1))"
+      else
+        color="["{colors,I[$k]}"]"
+      fi
+
+      rim_opacity:=($style?0.3:$collage" && "$k<$S?0.2:0.55)*min(1,$thick/0.8)
+
+      # Get the pieces cut inside the sheet, and their shadows.
+      add_cuts=
+      if $nb_cuts" && "$k<$S
+        {cuts,[w,h]},1,$nb_cuts,"i(#"$cuts",x,y,0,c*"$S" + "$k")"
+        if $wratio<1 r. $W,$H,1,100%,3 fi
+        f. "cut((i - 0.5)*"{$dsigma/$wratio*sqrt(2*pi)}" + 0.5,0,1)" => pieces
+        +shift[pieces] {-0.4*$dmax*$gap%*[$lx,$ly]},0,0,1,1 b. {0.4*$dmax*$soft%} => pshadows
+        add_cuts="
+          C = A;
+          A*=I(#"$tones","$k",0);
+          repeat ("$nb_cuts",j,
+            m = i(#"$pieces",x,y,0,j);
+            A*=1 - "{0.8*$opac%}"*i(#"$pshadows",x,y,0,j);
+            A = lerp(A,C*I(#"$tones","$k",j + 1),m);
+            A+=0.1*max(0,m - i(#"$pieces",x + "{$lx*max(1,$dmax/1000)}",y + "{$ly*max(1,$dmax/1000)}",0,j,1,1));
+          );"
+      fi
+      $W,$H,1,4,"
+        begin(
+          const c0 = "$c0";
+          const has_rim = "{$k" && "$thick>0}";
+          const thick = "{max(0.8,$thick)}";
+          const grain = "{$grain%}";
+          const pw = "$pw";
+          const ph = "$ph";
+          const ox = "{round($pw*((0.37*$k)%1))}";  # Shift the texture from one sheet to another
+          const oy = "{round($ph*((0.61*$k)%1))}";
+          EDGE = [ 252,248,238 ]/255;
+        );
+        alpha = "$alpha";
+        A = "$color"/255;
+        alpha>0?(
+          "$add_cuts"
+          b = 0.5 + 0.5*grain*i(#"$paper",(x + ox)%pw,(y + oy)%ph,0,0);
+          A = (1 - 2*b)*sqr(A) + 2*b*A;  # Soft light
+          rim = has_rim?1 - cut((i(#"$rims",x,y,0,c0) - 0.841)*4.13*thick + 0.5,0,1);
+          rim>0?(
+            gx = i(#"$rims",x + 1,y,0,c0,0,1) - i(#"$rims",x - 1,y,0,c0,0,1);
+            gy = i(#"$rims",x,y + 1,0,c0,0,1) - i(#"$rims",x,y - 1,0,c0,0,1);
+            lit = "$style"?1:-(gx*"$lx" + gy*"$ly")/max(1e-5,norm(gx,gy));
+            A = lerp(A,(0.75 + 0.25*lit)*EDGE,"$rim_opacity"*rim);  # Lighter tint
+          );
+        );
+        [ 255*cut(A,0,1),255*alpha ]"
+      => "name(Sheet "{$k+1}"),mode(alpha),opacity(100),pos("$pos")"
+      if narg($add_cuts) rm[pieces,pshadows] fi
+      if $k" && "!$separate blend[-2,-1] alpha fi
+
+      if $k<$K-1
+        sheet_opac:=$opac%*($collage" && "$k<$S-1?0.45:1)  # Shadows of many nested sheets would darken small pieces
+        $W,$H,1,3,"255*(1 - "$sheet_opac"*"$alpha"*i(#"$shadows",x,y,0,"$k"))"
+        => "name(Shadow on Sheet "{$k+1}"),mode(multiply),opacity(100),pos("$pos")"
+        if !$separate blend[-2,-1] multiply fi
+      fi
+
+      # Put the redrawn elements on the last sheet, below the frame.
+      if $k==$S-1
+        if $K>$S fshadow="*(1 - "{$opac%}"*i(#"$shadows",x,y,0,"{$S-1}"))" else fshadow= fi
+        if $style tone="(G = dot(A,[ 0.3,0.6,0.1 ]); ["$fr,$fg,$fb"]^(1 - G)*["$br,$bg,$bb"]^G/255)" else tone=A fi
+        paper_color="
+          b = 0.5 + 0.5*"{$grain%}"*i(#"$paper",x%"$pw",y%"$ph",0,0);
+          A = "$tone";
+          A = ((1 - 2*b)*sqr(A) + 2*b*A)"$fshadow";"
+
+        if $has_water" || "$has_clouds  # Sharp masks of the sky and of the water, and shadow of the ground on them
+          +channels[areas] 0,2 b. {0.0008*$wmax} r. $W,$H,1,3,3 f. "cut((i - 0.5)*"{3/$wratio}" + 0.5,0,1)" => clip
+          +f[clip] "1 - i" shift. {$style?[0,0]:-$dmax*$gap%*[$lx,$ly]},0,0,1 b. {$dmax*$soft%} => cshadow
+          mv[-3] $!  # Keep the last sheet at the end of the list, without changing the indices of the other images
+        fi
+
+        if $has_water
+          +channels[areas] 2 [photo] mv. -2
+          wave_edge:=max(1,$dmax*$edge%)
+          l[-2,-1] {
+            _$0_waves $W,$H,{0.12*$waves%},$lx,$ly,{0.6*min(2,$gap/0.8)},{$opac%},$wave_edge,$craft_colors
+          }
+          => water mv[-2] $!
+          $W,$H,1,4,"
+            m = i(#"$clip",x,y,0,2);
+            m>0?(
+              A = I(#"$water")/255*(1 - "{$opac%}"*i(#"$cshadow",x,y,0,2));
+              "$paper_color"
+              [ 255*cut(A,0,1),255*m ]
+            ):vector4(0)"
+          => "name(Water),mode(alpha),opacity(100),pos("$pos")"
+          rm[water]
+          if !$separate blend[-2,-1] alpha fi
+        fi
+
+        if $has_clouds
+          +channels[areas] 1 r. {"vmax(1,round([w,h]*min(1,320/max(w,h))))"},1,1,2 ge. 0.5
+          l. { _$0_puffs {0.12*$clouds%} nb_discs=${} }
+          if $nb_discs
+            _$0_discs. {[max(1,round($W*$wratio)),max(1,round($H*$wratio))]},$lx,$ly
+            if $wratio<1 r. $W,$H,1,3,3 f. "cut((i - 0.5)/"$wratio" + 0.5,0,1)" fi => discs
+            +_$0_shadow[discs] {$style?[0,0]:-0.6*$dmax*$gap%*[$lx,$ly]},{0.6*$dmax*$soft%} => dshadows
+            mv[-3] $!
+            $W,$H,1,3,"255*(1 - "{0.8*$opac%}"*i(#"$clip",x,y,0,0)*i(#"$dshadows",x,y,0,0))"
+            => "name(Shadow of Clouds),mode(multiply),opacity(100),pos("$pos")"
+            if !$separate blend[-2,-1] multiply fi
+            $W,$H,1,4,"
+              V = I(#"$discs"); T = I(#"$dshadows");
+              m = V[0]*i(#"$clip",x,y,0,0);
+              m>0?(
+                A = ["{$craft_colors?[222,210,192]:[214,224,234]}"]/255*(1 - "{0.5*$opac%}"*T[1]);
+                A = lerp(A,["{$craft_colors?[243,233,218]:[236,241,246]}"]/255*(1 - "{0.5*$opac%}"*T[2]),V[1]);
+                A = lerp(A,["{$craft_colors?[252,246,236]:[255,255,252]}"]/255,V[2]);
+                A*=1 - "{$opac%}"*i(#"$cshadow",x,y,0,0);
+                "$paper_color"
+                [ 255*cut(A,0,1),255*m ]
+              ):vector4(0)"
+            => "name(Clouds),mode(alpha),opacity(100),pos("$pos")"
+            rm[discs,dshadows]
+            if !$separate blend[-2,-1] alpha fi
+          else rm.
+          fi
+        fi
+        if $has_water" || "$has_clouds rm[clip,cshadow] fi
+
+        if $nb_plants
+          +_$0_draw[plan] $W,$H,{$dmax/$psize},$lx,$ly,{$style?0:0.05*min(2,$gap/0.8)},\
+                                     {0.005+0.03*min(2,$soft/0.8)},{$opac%} => plants
+          mv[-2] $!
+          +channels[plants] 3 shift. {$style?[0,0]:-0.5*$dmax*$gap%*[$lx,$ly]} b. {0.5*$dmax*$soft%} r. 100%,100%,1,3
+          f. "255*(1 - "{$opac%}"*i)"
+          => "name(Shadow of Plants),mode(multiply),opacity(100),pos("$pos")"
+          if !$separate blend[-2,-1] multiply fi
+          if $style f[light] "i*(1 - 0.7*i(#"$plants",x,y,0,3))" fi
+          tone=A
+          $W,$H,1,4,"
+            V = I(#"$plants");
+            V[3]>0?(
+              A = [ V[0],V[1],V[2] ]/(255*V[3]);
+              b = 0.5 + 0.5*"{$grain%}"*i(#"$paper",x%"$pw",y%"$ph",0,0);
+              A = ((1 - 2*b)*sqr(A) + 2*b*A)"$fshadow";
+              [ 255*cut(A,0,1),255*V[3] ]
+            ):vector4(0)"
+          => "name(Plants),mode(alpha),opacity(100),pos("$pos")"
+          rm[plants]
+          if !$separate blend[-2,-1] alpha fi
+        fi
+      fi
+    }
+
+    # Add the glow around the lit areas (lightbox only).
+    if $style
+      +b[light] {$dmax*3%} r. 100%,100%,1,3
+      f. "I*"{$glow%}"*["$br,$bg,$bb"]"
+      => "name(Glow),mode(screen),opacity(100),pos("$pos")"
+      if !$separate to_rgb[-2,-1] blend[-2,-1] screen fi
+    fi
+
+    # Restore the initial transparency, and put the top layer first.
+    if $style rm[light] fi
+    rm[colors,masks,shadows,paper,rims]
+    if $collage rm[facets,relief_map] fi
+    if $nb_cuts rm[cuts,tones] fi
+    if $has_plants rm[plan] fi
+    if $landscape rm[photo] fi
+    if $has_areas rm[areas] fi
+    if $has_alpha
+      /[alpha] 255
+      repeat $!-1 { to_rgba[{$>+1}] sh[{$>+1}] 3 *[-1] [alpha] rm[-1] }
+      rm[alpha]
+    fi
+    if $separate rv
+    else
+      if !$has_alpha to_rgb fi
+      => {:$nm}
+    fi
+  }
+
+fx_papercraft_preview :
+  # Large previews are computed at a lower resolution: G'MIC-Qt gives up after a few seconds.
+  dims={[w,h]}
+  reduced:=max(w,h)>480
+  if $reduced r {"round([w,h]*480/max(w,h))"},1,100%,2 fi
+  fx_papercraft ${1--2},0
+  if $reduced r $dims,1,100%,5 c 0,255 fi
+
+  # Gray out the settings that have no effect (1: grayed, 2: enabled).
+  front,back:=$1==1?[1,2]:[2,1]  # Front light: 'Diorama' and 'Fine Collage', back light: 'Lightbox'
+  details,water,trees:=[$1==2?2:1,$7!=2?2:1,$7!=2" && "$1!=2?2:1]
+  frame:=$13" && "$1!=1?2:1
+  u "{}{}{}{}{}_"$details"{}{}{}_"$water"{}_"$trees"{}_"$front"{}{}{}{}_"$frame"{}_"$front"{}{}{}_"$back"{}_"$back"{}"
+
+# Cut a color image into small flat pieces of paper. Selection is [rgb,water].
+# Insert [facets] (flat colors) and [ids] (labels).
+# $1 = Simplification, in [0,1], $2 = Horizontal stretching of the water, in [0,2],
+# $3 = Scale of the minimum size of the pieces, $4 = Details of the objects, in [0,1] (0: simple geometric shapes),
+# $5 = Number of sheets.
+_fx_papercraft_facets :
+  geo:=(1-$4)^0.7
+  nb_colors:=max(2,round((48-20*$geo)*($5/10)^1.5))  # Number of colored papers
+  srand 1  # Same cuts for the flattened image and for the separate layers
+  wmax:={0,max(w,h)}
+  +srgb2lab[0] +b. 1.5% => lab,mean
+  # Detail map: 0 in quiet areas (sky, calm water, ...) and 1 around objects.
+  +b[lab] 0.15% gradient_norm. compose_channels. max b. 0.4% dilate. {2*round(0.006*$wmax)+1}
+  f. "cut((i/(0.45 + i(#"$mean",x,y)/90) - 1.2)/1.6,0,1)" b. 0.3% => detail  # More sensitive in dark areas
+
+  # Small pieces around objects, large smooth ones in quiet areas.
+  [lab] => smooth
+  bilateral[smooth] {$wmax*(0.001+0.007*$1)},{7+20*$1}
+  if $geo>0.01 repeat 2 { kuwahara[smooth] {max(1,round($wmax*0.005*$geo))} } fi  # Keep global shapes
+  +bilateral[smooth] {$wmax*(0.005+0.03*$1)},{11+20*$1} b. {$wmax*(0.0015+0.005*$1)}
+
+  # On water, pieces are stretched horizontally, like ripples, without mixing their colors with the shore.
+  {0,[w,h]},1,4,"w = i(#1,x,y)>0.5; w*[ I(#"$smooth"),1 ]"
+  +b. x,{$wmax*(0.003+0.01*$1)*$2} b. y,{$wmax*0.0008}
+  b.. x,{$wmax*(0.005+0.04*$1)*$2} b.. y,{$wmax*(0.001+0.004*$1)}
+  f[smooth] "
+    d = i(#"$detail",x,y);
+    i(#1,x,y)>0.5?(
+      A = I(#-2); B = I(#-1);
+      lerp([ A[0],A[1],A[2] ]/A[3],[ B[0],B[1],B[2] ]/B[3],d)
+    ):lerp(I(#-3),I,d)"
+  rm[-3--1]
+
+  # Waving offsets, so that the contours found in smooth gradients look like they are cut by hand.
+  {0,[w,h]},1,1,"g" b. x,{$wmax*2.5%} b. y,{$wmax*0.7%} n. -1,1
+  f[smooth] "[ i0 + 7*(1 - i(#"$detail",x,y))*i(#-1),i1,i2 ]" rm.
+  if $2" && "{1,iM}>0.5  # Shift the rows of the water: the vertical contours become horizontal tongues
+    +ge[1] 0.5 erode. {2*round(0.008*$wmax)+1} b. 0.5%
+    {0,[w,h]},1,1,"g" b. x,{$wmax*7%} b. y,{$wmax*0.9%} n. -1,1
+    +f[smooth] "k = i(#-2)*(1 - i(#"$detail",x,y))*"{0.14*$2*$wmax}"*i(#-1); I(x + k,y,0,1,1)"
+    f[smooth] "I(#-1)" rm[-2,-1]
+    {0,[w,h]},1,1,"g" b. x,{$wmax*4%} b. y,{$wmax*0.45%} n. -1,1
+    f[smooth] "[ i0 + "{10*min(1,$2)}"*i(#-2)*(1 - i(#"$detail",x,y))*i(#-1),i1,i2 ]" rm[-2,-1]
+  fi
+
+  # Quantize the colors.
+  +r[smooth] {"vmax(1,round([w,h]*min(1,320/"$wmax")))"},1,100%,2 colormap. {max(8,$nb_colors)},1,1 => pal
+  index[smooth] [pal],0,1
+  median[smooth] {2*round($wmax*(0.001+0.004*$1+0.002*$geo))+1} index[smooth] [pal],0,0 rm[pal]
+
+  # Find the pieces, then remove the small ones, except if their color really differs from their surroundings.
+  label[smooth] 0 +[smooth] 1 => ids
+  {1+{ids,iM}},1,1,6 => stats
+  eval "
+    for (q = 0, q<wh#"$ids", ++q,
+      k = i[#"$ids",q];
+      D = I[#"$lab",q] - I[#"$mean",q];
+      I[#"$stats",k] = I[#"$stats",k] + [ 1,D,i[#"$detail",q],0 ];
+    );
+    a0 = ("$wmax*$3*(0.01+0.02*$1)")^2; a1 = ("$wmax*$3*(0.0025+0.008*$1+0.013*$geo)")^2;  # Minimum areas
+    for (k = 0, k<w#"$stats", ++k,
+      V = I[#"$stats",k];
+      n = max(1,V[0]);
+      c = norm(V[1],V[2],V[3])/n;
+      i(#"$stats",k,0,0,5) = n>lerp(a0,a1,V[4]/n)/(1 + (c/"{8+10*$geo}")^2);
+    )"
+  f[ids] "i(#"$stats",i,0,0,5)?i:0"
+  rm[stats]
+  +norm[lab] gradient_norm. *. -1 watershed[ids] .,0 rm.
+  rm[lab,mean]
+
+  # Flat color of each piece, with a hint of the original shading.
+  {1+{ids,iM}},1,1,4 => stats
+  eval "for (q = 0, q<wh#"$ids", ++q, k = i[#"$ids",q]; I[#"$stats",k] = I[#"$stats",k] + [ I[#0,q],1 ])"
+  if $geo>0.01  # Objects become simple shapes. Water keeps its curves.
+    +f[detail] "i*(i(#1,x,y)<0.5)" => solid
+    l[ids,solid] { _fx_papercraft_polygons {0.02+0.16*$geo} } rm[solid]
+  fi
+  +f[0] "V = I(#"$stats",i(#"$ids"),0); [ V[0],V[1],V[2] ]/max(1,V[3])" => facets
+  +-[0,facets] b. {$wmax*0.012} f[facets] "I + 0.55*(1 - "{0.9*$geo}"*i(#"$detail",x,y))*I(#-1)" rm.
+  b[facets] 0.5  # Antialiasing
+
+  if $geo<0.6
+    # Objects are made of small flat pieces with sharp contours, and few lightness levels. The
+    # steps between two levels catch the light, as the edges of thin pieces of paper.
+    +bilateral[0] {max(1,0.0022*$wmax)},{24+40*$1} sharpen. 220,0.3,0.4,0.8
+    c. 0,255 srgb2lab.
+    f. "
+      const q = 13;
+      t = i0/q; n = floor(t); d = t - n - 0.5;
+      [ q*(n + 0.5 + 0.5*tanh(9*d)),1.05*i1,1.05*i2 ]"
+    +channels. 0 b. 0.6
+    f. "cut(0.5*(i(x + 0.9,y + 0.9,0,0,1,1) - i(x - 0.9,y - 0.9,0,0,1,1)),-8,8)"
+    lab2srgb.. -[-2,-1] c. 0,255
+    f[facets] "
+      d = i(#"$detail",x,y);
+      lerp(I,I(#-1),"{0.9*(1-$geo/0.6)}"*d*(1 - 0.75*i(#1,x,y)*(d<0.98)))" rm.  # Water is kept smooth
+  fi
+
+  if $5<10  # With few sheets, all the pieces are cut in the same few colored papers
+    srgb2lab[facets]
+    +r[facets] {"vmax(1,round([w,h]*min(1,320/"$wmax")))"},1,100%,2 colormap. $nb_colors,1,1
+    index[facets] .,0,1 rm.
+    median[facets] 3 lab2srgb[facets] b[facets] 0.5
+  fi
+  rm[stats,detail] mv[ids] $!  # Images are in the order [facets,ids]
+
+# Replace the pieces that belong to objects by simple polygons (triangles, quadrilaterals, ...).
+# Selection is [ids,detail]. $1 = Tolerance, i.e. maximum ratio between the area of the gaps and the area of the piece.
+# Each piece starts as a triangle. The farthest point of its contour is added, until the polygon is close enough.
+_fx_papercraft_polygons :
+  # Overview: get the properties of all the pieces in one pass, then process them one by one, from the largest one
+  # to the smallest one: follow the contour, simplify it, and fill the polygon. Small pieces are thus drawn on top.
+  w,h,nb:={0,[w,h,1+iM]}
+  # Properties of the pieces: [area,detail,index of the first pixel,rank].
+  $nb,1,1,3 => stats
+  eval "
+    for (q = wh#0 - 1, q>=0, --q,
+      k = i[#0,q];
+      I[#"$stats",k] = [ i(#"$stats",k,0,0,0) + 1,i(#"$stats",k,0,0,1) + i[#1,q],q ];
+    )"
+  +f[stats] "[ i0,x,0 ]" channels. 0,1 sort. -,x => order
+  {2*($w+$h)*8},1,1,2 => contour
+  256,1,1,4 => nodes  # [index in the contour,farthest point,distance,signed area] of each arc
+  $w,$h => out
+  eval "
+    const W = "$w"; const H = "$h"; const tol = "$1"; const nmax = w#"$contour";
+    DX = [ 1,1,0,-1,-1,-1,0,1 ]; DY = [ 0,1,1,1,0,-1,-1,-1 ];
+
+    # All the arrays are images, as the math parser has no dynamic arrays.
+    # Measure the gap between an arc of the contour and its chord.
+    arc(a,b) = (
+      _xa = i(#"$contour",a%n,0,0,0); _ya = i(#"$contour",a%n,0,0,1);
+      _xb = i(#"$contour",b%n,0,0,0); _yb = i(#"$contour",b%n,0,0,1);
+      _ux = _xb - _xa; _uy = _yb - _ya; _l = max(1e-3,norm(_ux,_uy));
+      _dm = -1; _pm = a; _s = 0; _px = _xa; _py = _ya;
+      for (_p = a + 1, _p<=b, ++_p,
+        _x = i(#"$contour",_p%n,0,0,0); _y = i(#"$contour",_p%n,0,0,1);
+        _s+=(_px - _xa)*(_y - _ya) - (_x - _xa)*(_py - _ya);
+        _d = _l<0.01?norm(_x - _xa,_y - _ya):abs(_ux*(_y - _ya) - _uy*(_x - _xa))/_l;
+        _p<b && _d>_dm?(_dm = _d; _pm = _p);
+        _px = _x; _py = _y;
+      );
+      [ a,_pm,_dm,_s/2 ];
+    );
+
+    for (r = 0, r<w#"$order", ++r,
+      k = i(#"$order",r,0,0,1);
+      S = I[#"$stats",k];
+      area = S[0];
+      area>0 && k>0?(
+        x0 = S[2]%W; y0 = int(S[2]/W);
+        solid = S[1]/area>0.5; simple = solid && area>=12;
+        n = 0;
+        simple?(  # Follow the contour
+          cx = x0; cy = y0; dir = 6; stop = 0;
+          while (!stop,
+            I[#"$contour",n] = [ cx,cy ]; ++n;
+            found = 0;
+            for (t = 0, t<8 && !found, ++t,
+              e = (dir + 6 + t)%8;
+              i(#0,cx + DX[e],cy + DY[e],0,0,0,0)==k?(found = 1; cx+=DX[e]; cy+=DY[e]; dir = e);
+            );
+            stop = !found || n>=nmax || (cx==x0 && cy==y0);
+          );
+          n<8?(simple = 0);
+        );
+        solid && !simple?(0):  # Tiny fragments are dropped
+        !simple?(  # Pieces of the sky, of the water, ... keep their smooth contours
+          for (q = S[2], q<W*H && area>0, ++q, i[#0,q]==k?(i[#"$out",q] = k; --area));
+        ):(
+          # Start with the two farthest points.
+          dm = -1; pa = 0;
+          for (p = 0, p<n, ++p,
+            d = norm(I[#"$contour",p] - [ x0,y0 ]); d>dm?(dm = d; pa = p);
+          );
+          dm = -1; pb = 0; xa = i(#"$contour",pa,0,0,0); ya = i(#"$contour",pa,0,0,1);
+          for (p = 0, p<n, ++p,
+            d = norm(I[#"$contour",p] - [ xa,ya ]); d>dm?(dm = d; pb = p);
+          );
+          a = min(pa,pb); b = max(pa,pb);
+          # Split the arc with the largest gap, until the polygon is close enough to the piece.
+          m = 2;
+          I[#"$nodes",0] = arc(a,b); I[#"$nodes",1] = arc(b,a + n);
+          do (
+            gap = 0; dm = -1; jm = 0;
+            for (j = 0, j<m, ++j, N = I[#"$nodes",j]; gap+=abs(N[3]); N[2]>dm?(dm = N[2]; jm = j));
+            go = m<3 || (m<200 && dm>1 && (gap>tol*S[0] || dm>1.6*tol*sqrt(S[0])));
+            go?(
+              for (j = m, j>jm + 1, --j, I[#"$nodes",j] = I[#"$nodes",j - 1]);
+              N = I[#"$nodes",jm];
+              e = jm + 2<=m?i(#"$nodes",jm + 2,0,0,0):i(#"$nodes",0,0,0,0) + n;
+              jm + 1==m?(e = i(#"$nodes",0,0,0,0) + n);
+              I[#"$nodes",jm] = arc(N[0],N[1]);
+              I[#"$nodes",jm + 1] = arc(N[1],e);
+              ++m;
+            ),
+          go);
+          # Fill the polygon.
+          ymin = H; ymax = 0;
+          for (j = 0, j<m, ++j,
+            y1 = i(#"$contour",i(#"$nodes",j,0,0,0)%n,0,0,1); ymin = min(ymin,y1); ymax = max(ymax,y1);
+          );
+          for (y = ymin, y<=ymax, ++y,
+            # Crossings between the row and the sides of the polygon: fill between each pair of crossings.
+            X = vector32(1e6); c = 0;
+            for (j = 0, j<m, ++j,
+              pa = i(#"$nodes",j,0,0,0)%n; pb = i(#"$nodes",(j + 1)%m,0,0,0)%n;
+              xa = i(#"$contour",pa,0,0,0); ya = i(#"$contour",pa,0,0,1);
+              xb = i(#"$contour",pb,0,0,0); yb = i(#"$contour",pb,0,0,1);
+              yc = y + 0.01;
+              (ya>yc)!=(yb>yc) && c<32?(X[c] = xa + (yc - ya)*(xb - xa)/(yb - ya); ++c);
+            );
+            X = sort(X);
+            for (j = 0, j + 1<c, j+=2,
+              for (x = max(0,ceil(X[j] - 0.01)), x<=min(W - 1,X[j + 1] + 0.01), ++x, i(#"$out",x,y) = k));
+          );
+        );
+      );
+    )"
+  # Fill the gaps between the pieces.
+  +f[out] 1 watershed[out] .,0 rm.
+  f[0] "i(#"$out",x,y)" rm[stats,order,contour,nodes,out]
+
+# Shade the edges of the pieces of paper. Selection is [facets,ids].
+# Insert [relief], with channels [shadow,lit_edges], in [0,1].
+# Light pieces are glued above the dark ones. Small pieces have no visible thickness.
+# $1,$2 = Unit vector pointing to the light, $3 = Length of the shadows, $4 = Softness, $5 = Strength.
+_fx_papercraft_relief :
+  srand 2
+  # Give a height to each piece: its lightness, plus a random value. Tiny pieces get a null thickness.
+  {1+{1,iM}},1,1,2 => stats
+  eval "for (q = 0, q<wh#1, ++q, k = i[#1,q]; I[#"$stats",k] = I[#"$stats",k] + [ 1,dot(I[#0,q],[ 0.3,0.6,0.1 ]) ])"
+  f[stats] "
+    begin(const a = (0.013*max(w#0,h#0))^2);
+    n = max(1,i0);
+    [ i1/n + 12*u,cut(n/a - 0.3,0,1) ]"
+  {0,[w,h]},1,2,"I(#"$stats",i(#1),0)" => heights
+  b[heights] 0.8  # Smooth contours, without stairs
+  {0,[w,h]},1,2,"
+    const lx = "$1"; const ly = "$2"; const len = "$3";
+    V = I(#"$heights",x,y);
+    s = e = 0;
+    V[1]>0.02?(
+      # Walk towards the light: a higher piece found on the way casts a shadow, weaker if it is far.
+      repeat (6,k,
+        t = 0.5 + (k + 0.7)/6*len;
+        U = I(#"$heights",x + t*lx,y + t*ly,0,1,1);
+        s = max(s,(1 - k/6)*cut((U[0] - V[0])/12,0,1)*min(U[1],V[1]));
+      );
+      # The edge is lit if the next pixel towards the light is lower.
+      U = I(#"$heights",x + 1.3*lx,y + 1.3*ly,0,1,1);
+      e = cut((V[0] - U[0])/12,0,1)*min(U[1],V[1]);
+    );
+    [ s,e ]" => relief
+  b[relief] {max(0.25,0.25*$4*$3)} *[relief] $5
+  rm[stats,heights]
+
+# Cast the shadow of the objects on the sky, as if the sky was the sheet of paper at the bottom of the stack.
+# Selection is [ids,backdrop,relief]. $1,$2 = Unit vector pointing to the light, $3 = Length of the shadows,
+# $4 = Softness.
+_fx_papercraft_cast :
+  if {1,iM}>0.5
+    {1+{0,iM}},1,1,2 => stats
+    eval "for (q = 0, q<wh#0, ++q, k = i[#0,q]; I[#"$stats",k] = I[#"$stats",k] + [ 1,i[#1,q] ])"
+    f[1] "V = I(#"$stats",i(#0),0); V[1]>0.5*V[0]"  # The sky follows the contours of the pieces
+    +f[1] "!i" shift. {-$1*$3},{-$2*$3},0,0,1,1 b. {0.8*$4*$3}
+    f[2] "c==0?max(i,0.9*i(#1,x,y)*i(#-1,x,y)):i"
+    rm[-2,-1]
+  fi
+
+# Brighten dark photos and enhance colors, as if the pieces were cut in colored paper (that is never fully black).
+# $1 = Use the craft palette.
+_fx_papercraft_tone :
+  lum:={"dot([ avg(crop(0,0,0,0,w,h,1,1)),avg(crop(0,0,0,1,w,h,1,1)),avg(crop(0,0,0,2,w,h,1,1)) ],[ 0.3,0.6,0.1 ])/255"}
+  gamma:=cut(log(0.45)/log(cut($lum,0.02,0.98)),0.84,1)
+  f. "V = 255*(cut(I,0,255)/255)^"$gamma"; G = dot(V,[ 0.3,0.6,0.1 ]); 10 + cut(G + 1.12*(V - G),0,255)*245/255"
+  f. "  # Gray papers become white
+    G = dot(I,[ 0.3,0.6,0.1 ]);
+    k = cut((G - 120)/60,0,1)*cut(1.4 - 6*(max(I) - min(I))/max(1,max(I)),0,1);
+    I*lerp(1,(G/250)^-0.45,k) + k*[ 2,0,-4 ]" c. 0,255
+  if $1
+    (156,243,220,194,201,179,219,91,147,108,58,36^\
+     192,233,195,155,130,95,160,138,162,132,102,72^\
+     199,218,161,120,103,69,82,135,114,88,92,63) => craft
+    srgb2lab index[0] [1],0,1 rm[1] lab2srgb
+  fi
+
+# Make the contours of the sheets match the ones of the pieces. Selection is [ids,masks].
+_fx_papercraft_snap :
+  # Each piece goes entirely to one sheet: the average sheet index of its pixels. Note that 'i(#0)' would read the
+  # current channel 'c': the channel 0 must be explicit, as [ids] has a single channel.
+  {1+{0,iM}},1,1,2 => stats
+  {0,[w,h]},1,1,"n = 0; repeat (s#1,k,n+=i(#1,x,y,0,k)>0.5); n" => level
+  eval "for (q = 0, q<wh#0, ++q, k = i[#0,q]; I[#"$stats",k] = I[#"$stats",k] + [ 1,i[#"$level",q] ])"
+  f[1] "V = I(#"$stats",i(#0,x,y,0,0),0); round(V[1]/max(1,V[0]))>c"
+  rm[stats,level]
+  b[1] 0.7
+
+# Sort tones by depth. For each couple of tones that touch each other, find which one is in front, with three rules:
+#   - The area located just below the other one is the nearest (ground plane).
+#   - The area that is locally the smallest one is an object, put in front of its surroundings.
+#   - The area that differs the most from the average lightness is in front (white cloud in the sky, dark tree in a
+#     meadow, ...).
+# The final order is the one that agrees best with all the couples (exact solution, by dynamic programming).
+# Selection is [palette,indexed_image,sorted_palette].
+_fx_papercraft_order :
+  K:=w#0
+  {1,[w,h]},1,$K,"i(#1,x,y,0,0)==c" b. {1,6%*max(w,h)}  # Local share of each tone
+  {2^$K},2
+  eval "
+    const K = "$K";
+    const W = w#1;
+    const H = h#1;
+    # Images: #0 = tones, #1 = index map, #2 = sorted tones (output), #3 = local shares, #4 = table of the best orders.
+    front = vector(#K*K,0);  # front[a*K + b]>0 means that tone 'a' is in front of tone 'b'
+    nb = sumy = vector(#K,0);
+    # One vote for each pair of neighbors with different tones, using the three rules.
+    vote(a,b,x1,y1,below) = (
+      d = 0.5*(i(#3,x,y,0,b) + i(#3,x1,y1,0,b) - i(#3,x,y,0,a) - i(#3,x1,y1,0,a)) - below
+          + 0.04*(contrast[a] - contrast[b]);
+      front[a*K + b]+=d;
+      front[b*K + a]-=d;
+    );
+    for (y = 0, y<H, ++y,
+      for (x = 0, x<W, ++x,
+        a = i(#1,x,y,0,0);
+        ++nb[a];
+        sumy[a]+=y;
+      );
+    );
+    # Contrast of each tone with the average lightness of the image.
+    mean = 0;
+    for (a = 0, a<K, ++a, mean+=nb[a]*i[#0,a]/(W*H));
+    contrast = vector(#K,0);
+    for (a = 0, a<K, ++a, contrast[a] = abs(i[#0,a] - mean));
+    for (y = 0, y<H, ++y,
+      for (x = 0, x<W, ++x,
+        a = i(#1,x,y,0,0);
+        r = x<W - 1?i(#1,x + 1,y,0,0):a;
+        u = y<H - 1?i(#1,x,y + 1,0,0):a;
+        r!=a?vote(a,r,x + 1,y,0);
+        u!=a?vote(a,u,x,y + 1,5);
+      );
+    );
+    for (a = 0, a<K, ++a,
+      for (b = 0, b<K, ++b,
+        front[a*K + b]+=0.1*W*(sumy[a]/max(1,nb[a]) - sumy[b]/max(1,nb[b]))/H;
+      );
+    );
+    # Find the order that agrees with most votes, by dynamic programming over the sets of tones (at most 2^12 sets).
+    for (S = 1, S<w#4, ++S,  # 'S' is a set of tones: find which one should be on top of the others
+      best = -inf;
+      for (k = 0, k<K, ++k,
+        S&(1<<k)?(
+          R = S - (1<<k);
+          v = i(#4,R,0,0,0);
+          for (j = 0, j<K, ++j, R&(1<<j)?(v+=front[k*K + j]));
+          v>best?(best = v; top = k);
+        );
+      );
+      i(#4,S,0,0,0) = best;
+      i(#4,S,1,0,0) = top;
+    );
+    # Read the best order back from the table, from the top sheet to the bottom one.
+    S = w#4 - 1;
+    for (r = K - 1, r>=0, --r,
+      k = i(#4,S,1,0,0);
+      I[#2,r] = I[#0,k];
+      S-=1<<k;
+    )"
+  k[0-2]
+
+# Cut each sheet into 'nb_cuts + 1' tones, from the lightness of the image relative to the average lightness of the
+# sheet.
+# Selection is [image,blurred_masks]. Return images [cuts,tones]:
+#   - Channel 'j*nb_sheets + k' of 'cuts' is the blurred mask of the piece 'j' of the sheet 'k'. Pieces are nested.
+#   - Pixel (k,j) of 'tones' is the color gain of the tone 'j' of the sheet 'k'.
+# $1 = Number of sheets, $2 = Number of cuts, $3 = Smoothness, $4 = Minimum piece area.
+_fx_papercraft_cuts :
+  {0,[w,h]},1,1,"k = 0; repeat (s#1,c,k+=i(#1,x,y,0,c)>=0.5); k" => ind  # Index of the visible sheet
+  +srgb2lab[0] channels. 0 bilateral. {2*$3},10 => light
+  {0,[w,h]},1,$1 => area
+  eval "for (q = 0, q<wh#0, ++q, i[#"$area",q + wh#0*i[#"$ind",q]] = 1)"
+
+  # Get the lightness relative to its local average (computed from a thumbnail) and to its standard deviation. Both are
+  # computed inside each sheet only.
+  {0,"vmax(1,round([w,h]*min(1,200/max(w,h))))"},1,{2*$1},"
+    X = int((x + 0.5)*w#0/w);
+    Y = int((y + 0.5)*h#0/h);
+    i(#"$ind",X,Y,0,0)==c%$1?(c<$1?1:i(#"$light",X,Y,0,0))" => means
+  b[means] 15%
+  f[light] "
+    k = i(#"$ind",x,y,0,0);
+    X = (x + 0.5)*w#"$means"/w - 0.5;
+    Y = (y + 0.5)*h#"$means"/h - 0.5;
+    i - i(#"$means",X,Y,0,$1 + k,1,1)/max(1e-4,i(#"$means",X,Y,0,k,1,1))"
+  rm[means]
+  $1,1,1,2 => stats
+  eval "
+    for (q = 0, q<wh#0, ++q,
+      k = i[#"$ind",q];
+      L = i[#"$light",q];
+      I[#"$stats",k] = I[#"$stats",k] + [ 1,L*L ];
+    )"
+  f[light] "V = I[#"$stats",i(#"$ind",x,y,0,0)]; i/max(6,sqrt(V[1]/V[0]))"
+
+  # Cut the pieces, clean them, then smooth them without taking the pixels of the other sheets into account.
+  {0,[w,h]},1,$2,"i(#"$light",x,y,0,0)>2.6*((c + 1)/($2 + 1) - 0.5)" => pieces
+  if $4 b[pieces] $3 apc[pieces] "_fx_papercraft_clean "$4 ge[pieces] 0.5 fi
+  {0,[w,h]},1,{$1*$2} => cuts
+  eval "
+    for (q = 0, q<wh#0, ++q,
+      repeat ($2,j,i[#"$cuts",q + wh#0*(j*$1 + i[#"$ind",q])] = i[#"$pieces",q + wh#0*j]);
+    )"
+  b[cuts,area] $3
+  max[area] 1e-3
+  /[cuts] [area]  # 'area' is repeated for each piece
+  $1,{$2+1},1,4 => tones
+  eval "
+    for (q = 0, q<wh#0, ++q,
+      k = i[#"$ind",q];
+      j = 0; repeat ($2,l,j+=i[#"$cuts",q + wh#0*(l*$1 + k)]>=0.5);
+      C = I[#0,q];
+      I(#"$tones",k,j) = I(#"$tones",k,j) + [ C[0],C[1],C[2],1 ];
+    )"
+  +r[tones] $1,1,1,4,2 *. {$2+1} => means
+  f[tones] "
+    V = I;
+    M = I(#"$means",x,0);
+    V[3]>0?(M = 8 + M/M[3]; V = 8 + V/V[3]; cut(V/M,0.5,2)):vector4(1)"
+  channels[tones] 0,2
+  k[cuts,tones]
+
+# Remove small pieces and small holes from a blurred mask, before it is thresholded at 0.5.
+# All the operations below are increasing: masks that are nested stay nested.
+# $1 = Minimum piece area.
+_fx_papercraft_clean :
+  +ge 0.5
+  repeat 2 {  # Remove small pieces, then fill small holes
+    +area_fg. 0 f. "i>0 && i<"$1 -[-2,-1] f. "1 - i"
+  }
+  +dilate. 3 erode.. 3
+  f[0] "cut(i,i(#1)?0.7:0,i(#2)?1:0.3)"
+  k[0]
+
+# Compute the shadows received by each sheet, from the masks of the sheets (one per channel).
+# Going down by one sheet shifts the shadow once more, and makes it softer and lighter.
+# $1,$2 = Shift between two sheets, $3 = Softness.
+_fx_papercraft_shadow :
+  foreach {
+    # From top to bottom: add the shadow of the sheet above to the mask, then shift and blur the result.
+    s c
+    repeat $! {
+      q,p:=$!-1-$>,$!-$>
+      if $> f[$q] "max(i,0.88*i(#"$p"))" fi
+      shift[$q] $1,$2,0,0,1,1
+      b[$q] $3
+    }
+    a c
+  }
+
+# Insert a periodic paper texture (relief of the pulp + fibers), with values in [-1,1].
+# $1,$2 = Size, $3 = Scale, $4,$5 = Unit vector pointing to the light.
+_fx_papercraft_paper :
+  l[] {
+    srand 1
+    # Pulp: lit noise.
+    $1,$2,1,1,g b. {1.2*$3},2
+    f. "i(x - "$4",y - "$5",0,0,1,2) - i(x + "$4",y + "$5",0,0,1,2)"
+    # Fibers: horizontal and vertical strokes, bent by a smooth random warp.
+    $1,$2,1,1,"u<0.01" b. x,{7*$3},2 b. y,{0.6*$3},2
+    $1,$2,1,1,"u<0.01" b. y,{7*$3},2 b. x,{0.6*$3},2
+    $1,$2,1,2,g b. {12*$3},2 n. {-28*$3},{28*$3}
+    warp[1,2] [3],1,1,2 rm.
+    foreach { -. {ia} /. {max(1e-6,sqrt(iv))} }
+    f[0] "cut((i + 0.5*i(#1) + 0.5*i(#2))/4,-1,1)" k[0]
+  }
+
+# Find the sky, the clouds and the water of image [0].
+# Insert an image [areas] with a maximum size of 320 pixels. Channels are [sky,clouds,water], with values in {0,1}.
+# Clouds are also a part of the sky. The status is set to the part of the image covered by each one.
+_fx_papercraft_areas :
+  +r[0] {0,"vmax(1,round([w,h]*min(1,320/max(w,h))))"},1,3,2 srgb2lab. => lab
+  w,h:={lab,[w,h]}
+
+  # Sky: grow a region from the top border, step by step, by adding pixels that are close to the color of the sky around
+  # them, or that are whiter (clouds).
+  +gradient_norm[lab] compose_channels. max => edges
+  $w,$h,1,1,"V = I(#"$lab"); y<0.08*h && (V[2]<-4 || V[0]>70) && V[2]<20 && i(#"$edges")<12" => sky
+  $w,$h => cloud
+  if {sky,is}<0.3*0.08*$w*$h f[sky] 0 fi
+  repeat {sky,iM?24:0} {
+    $w,$h,1,4,"m = i(#"$sky") && !i(#"$cloud"); [ I(#"$lab")*m,m ]" b. 6%
+    f. "i3>1e-6?I/i3:vector4(-1000)" => ref
+    +dilate[sky] {2*round(4%*$h)+1} => near
+    f[cloud] "
+      V = I(#"$lab"); R = I(#"$ref");
+      i(#"$near") && R[0]>0 && V[0]>max(62,R[0] + 3) && norm(V[1],V[2])<norm(R[1],R[2]) - 5 && V[2]>R[2] + 4"
+    f[sky] "
+      V = I(#"$lab"); R = I(#"$ref"); D = V[0] - R[0];
+      i(#"$near") && (i(#"$cloud") || (R[0]>0 && D>-6 && D<10 && norm(V[1] - R[1],V[2] - R[2])<7))"
+    rm[ref,near]
+    l[sky] { _fx_papercraft_top }
+    f[cloud] "i && i(#"$sky")"
+  }
+  rm[edges]
+  if {sky,iM}
+    # Fill the holes: shaded parts of the clouds.
+    +f[sky] "!i || y==h - 1" mirror. y l. { _fx_papercraft_top } mirror. y  # Areas connected to the bottom
+    f[sky] "V = I(#"$lab"); i || (!i(#-1) && V[0]>50 && V[1]<6 && V[2]<8)" rm.
+
+    # Find the clouds again, from the color of the bluest pixels of each row, on five overlapping bands of the image
+    # (the sky is often pale near the horizon, or on one side).
+    5,$h,1,4,"
+      const ws = w#"$sky";
+      x0 = max(0,int((x + 0.5)*ws/5 - 0.2*ws));
+      x1 = min(ws - 1,int((x + 0.5)*ws/5 + 0.2*ws));
+      B = vector(#ws,1e5);
+      n = 0;
+      for (X = x0, X<=x1, ++X, i(#"$sky",X,y)?(B[n++] = i(#"$lab",X,y,0,2)));
+      n>=0.02*ws?(
+        B = sort(B);
+        bmax = B[int(n/4)];
+        C = [ 0,0,0,0 ];
+        for (X = x0, X<=x1, ++X, i(#"$sky",X,y) && i(#"$lab",X,y,0,2)<=bmax?(C+=[ I(#"$lab",X,y),1 ]));
+        C/C[3]
+      ):[ 0,0,0,0 ]" b. y,3% b. x,0.5 f. "I/max(1e-3,i3)"
+    f[cloud] "
+      V = I(#"$lab"); R = I(#-1,(x + 0.5)*5/w - 0.5,y,0,1,1);
+      i(#"$sky") && V[0]>R[0] - 8 && V[2]>R[2] + 6 && norm(V[1],V[2])<16" rm.
+    erode[cloud] 3 dilate[cloud] 3
+  fi
+
+  # Border between the sky and the ground.
+  [0] _fx_papercraft_ground. ground_quality=${} rm[-2] => ground
+
+  # Water line of a lake: look for a row that is both an axis of symmetry of the lightness (reflection), and a straight
+  # edge. Both are estimated on vertical bands of the image.
+  line=0
+  if {sky,ia}>0.02
+    +channels[lab] 0 r. {"vmax(1,round([w,h]*min(1,160/max(w,h))))"},1,1,2 +b. x,8% -[-2,-1]
+    1,{h},1,2,"
+      dmax = min(y,h - y - 1,0.3*h);
+      n = w#-1/8;
+      sym = up = down = 0;
+      dmax>=0.1*h?repeat (8,b,
+        sab = saa = sbb = 20;
+        for (d = 1, d<=dmax, ++d,
+          for (X = int(b*n), X<int((b + 1)*n), ++X,
+            A = i(#-1,X,y - d);
+            B = i(#-1,X,y + d);
+            sab+=A*B;
+            saa+=A*A;
+            sbb+=B*B;
+          );
+        );
+        sym+=(sab - 20)/sqrt(saa*sbb)/8;
+      );
+      Y = (y + 0.5)*h#"$lab"/h - 0.5;
+      repeat (16,b,
+        g1 = g2 = 0;
+        for (d = -2, d<=2, ++d,
+          g = 0;
+          repeat (8,k,X = (b + (k + 0.5)/8)*w#"$lab"/16; g+=i(#"$lab",X,Y + d + 1.5,0,0,1,1) -
+            i(#"$lab",X,Y + d - 1.5,0,0,1,1));
+          g1 = max(g1,g/8);
+          g2 = min(g2,g/8);
+        );
+        up+=g1>6;
+        down+=g2<-6;
+      );
+      [ sym,max(up,down)/16 ]"
+    +f. "i0 + 0.5*i1"
+    line:="i(#-2,0,yM,0,0)>0.3 && i(#-2,0,yM,0,1)>0.55 && iM>0.65?(yM + 0.5)/h:0"
+    rm[-3--1]
+  fi
+
+  $w,$h => water
+  if $line
+    # Everything below the water line is water, except what is not the reflection of something: brighter or warmer
+    # areas.
+    {lab,[w,h]},1,3,"I(#"$lab",x,min(y,2*"$line"*h - y),0,0,1)" => mirror
+    b[mirror] 0.5% dilate[mirror] {2*round(2.5%*$w)+1}
+    +f[lab] "y>="$line"*h?[ i0,i1,i2 ]:[ 0,0,0 ]" {lab,[w,h]},1,1,"y>="$line"*h" a[-2,-1] c b. x,15% b. y,5%
+    f. "I/max(1e-3,i3)" => mean
+    +b[lab] 0.3%
+    f[water] "
+      A = I(#"$mean");
+      V = I(#-1); M = I(#"$mirror"); out = max(0,y - 2*"$line"*h)/h;
+      y<"$line"*h?0:!(
+        (V[0]>M[0] + 22 + 100*out && V[0]>A[0] + 26) ||
+        (V[1]>M[1] + 5 + 50*out && V[1]>A[1] + 6) ||
+        (V[2]>M[2] + 7 + 100*out && V[2]>A[2] + 9))"
+    rm. rm[mirror,mean]
+    l[water] {
+      +f "!i && y>="$line"*h" +area_fg. 0 *. .. f. "i>=0.0006*wh" rm..  # Keep the objects that are large enough
+      dilate. {2*round(1.2%*w)+1} +f. "!i" area_fg. 0 f.. "i || i(#-1)<0.02*wh" rm.  # Fill them
+
+      # Also fill the pixels that are surrounded by the same object on three sides at least.
+      +label. 0 *. ..
+      100%,100%,1,4
+      eval "
+        for (Y = 0, Y<h#-1, ++Y,
+          k = 0; for (X = 0, X<w#-1, ++X, v = i(#-2,X,Y); v?(k = v); i(#-1,X,Y,0,0) = k);
+          k = 0; for (X = w#-1 - 1, X>=0, --X, v = i(#-2,X,Y); v?(k = v); i(#-1,X,Y,0,1) = k);
+        );
+        for (X = 0, X<w#-1, ++X,
+          k = 0; for (Y = 0, Y<h#-1, ++Y, v = i(#-2,X,Y); v?(k = v); i(#-1,X,Y,0,2) = k);
+          k = 0; for (Y = h#-1 - 1, Y>=0, --Y, v = i(#-2,X,Y); v?(k = v); i(#-1,X,Y,0,3) = k);
+        )"
+      f. "V = I; !i(#-3) && ((V[0] && (V[0]==V[1]) + (V[0]==V[2]) + (V[0]==V[3])>=2) || (V[1] && V[1]==V[2] &&
+        V[1]==V[3]))"
+      channels. 0 area_fg. 0 f... "i || (i(#-1)>0 && i(#-1)<0.03*wh)"  # small gaps only
+      rm[-2,-1] erode. {2*round(1.2%*w)+1}
+      f[0] "y>="$line"*h && !i(#1)" k[0]
+    }
+  elif {sky,ia}>0.02
+    # River or sea: blue areas that are below the ground (river), or below a straight horizon (sea).
+    +b[lab] 0.3%
+    f[water] "V = I(#-1); !i(#"$sky") && V[0]>10 && (V[2]<-3 || (V[1]<-3 && V[2]<2))"
+    rm.
+    erode[water] 3 dilate[water] 3
+    +area_fg[water] 0 *. [water] +f. "i>=0.002*wh" *[-2,-1] label. 0 *. [water] => id
+    # Number of pixels, top pixels, [3 stats of top pixels below the sky], sum of y, [3 stats of top pixels at the
+    # ground line].
+    {1+{id,iM}},1,1,9 => stats
+    eval "
+      for (Y = 0, Y<h#"$id", ++Y, for (X = 0, X<w#"$id", ++X,
+        k = i(#"$id",X,Y);
+        k?(
+          V = I[#"$stats",k];
+          ++V[0]; V[5]+=Y;
+          Y && i(#"$id",X,Y - 1)!=k?(
+            ++V[1];
+            "$ground_quality>0.15" && Y<h#"$id"*(i(#"$ground",X*w#"$ground"/w#"$id",0) + 0.04)?(++V[6]; V[7]+=Y;
+              V[8]+=Y*Y);
+            (i(#"$sky",X,Y - 1) || i(#"$sky",X,max(0,Y - 2)) || i(#"$sky",X,max(0,Y - 3)))?(++V[2]; V[3]+=Y; V[4]+=Y*Y);
+          );
+          I[#"$stats",k] = V;
+        );
+      ));
+      horizon = n = 0;
+      for (X = 0, X<w#"$sky", ++X, for (Y = h#"$sky" - 1, Y>=0, --Y, i(#"$sky",X,Y)?(horizon+=Y; ++n; break())));
+      horizon/=max(1,n);
+      for (k = 1, k<w#"$stats", ++k,
+        V = I[#"$stats",k];
+        dev = V[2]?sqrt(max(0,V[4]/V[2] - (V[3]/V[2])^2)):0;
+        dev2 = V[6]?sqrt(max(0,V[8]/V[6] - (V[7]/V[6])^2)):0;
+        ok = V[0]>0.002*wh#"$id" && (
+          max(V[2],V[6])<0.2*V[1] || (V[6]>0.1*w#"$id" && dev2<0.012*h#"$id") || (V[2]>0.1*w#"$id" &&
+            dev<0.012*h#"$id")) && V[5]/max(1,V[0])>horizon;
+        I[#"$stats",k] = vector9(ok);
+      )"
+    f[water] "k = i(#"$id"); k && i[#"$stats",k]"
+    rm[id,stats]
+
+    # Water of any color, below a shore.
+    if $ground_quality>0.15
+      [lab] [ground] l[-2,-1] { _fx_papercraft_shore k[2] } => shore
+      # If some water is already known, it must be a small part of this one: the reflection of the sky on a dark lake.
+      known,found,common:={water,ia},{shore,ia},{"sum(crop(#"$shore")*crop(#"$water"))/wh"}
+      if $common>=0.6*$known" && "$found>4*$known f[water] "i || i(#"$shore")" fi
+      rm[shore]
+    fi
+  fi
+  # Clouds of a complex sky (overcast, sunset, ...) have no clear shape: do not redraw them.
+  if $ground_quality>0.15
+    clear:="
+      n = s = 0;
+      repeat (h#"$sky",Y,repeat (w#"$sky",X,Y<h#"$sky"*(i(#"$ground",X*w#"$ground"/w#"$sky",0) - 0.02)?(++n;
+        s+=i(#"$sky",X,Y))));
+      s/max(1,n)"
+    if $clear<0.8 f[cloud] 0 fi
+  fi
+  rm[ground]
+  ratios={sky,ia},{cloud,ia},{water,ia}
+  a[sky,cloud,water] c => areas
+  rm[lab]
+  u $ratios
+
+# Keep the areas of a binary mask that are connected to the top border.
+_fx_papercraft_top :
+  +label 0
+  {1+iM}
+  eval "repeat (w#1,X,i(#1,X,0)>=0 && i(#0,X,0)?(i[#2,i(#1,X,0)] = 1))"
+  f[0] "i && i[#2,i(#1)]"
+  k[0]
+# Find the border between the sky (whatever its color) and the ground.
+# Insert an image [ground] with one value per column: ordinate of the border, in [0,1].
+# The border is the first strong edge of each column. The threshold is the one that best separates the image in two
+# homogeneous parts. The status is set to this separation (0: no border found, >0.15: reliable).
+_fx_papercraft_ground :
+  +r[0] {0,"vmax(8,round([w,h]*min(1,128/max(w,h))))"},1,3,2 srgb2lab. b. 0.6
+  +gradient_norm. compose_channels. +
+  # Try 40 thresholds. For each one, split the columns at their first strong edge, and compare the colors of both parts:
+  # distance between the two average colors, relative to the variations inside each part.
+  1,40,1,1,"
+    const W = w#-2; const H = h#-2;
+    t = 2*1.1^y;
+    ns = ng = 0; ms = mg = vector3(0); qs = qg = 0;
+    for (X = 0, X<W, ++X,
+      border = 0;
+      for (Y = 0, Y<H, ++Y,
+        Y && i(#-1,X,Y)>t?(border = 1);
+        V = I(#-2,X,Y);
+        border?(++ng; mg+=V; qg+=dot(V,V)):(++ns; ms+=V; qs+=dot(V,V));
+      );
+    );
+    ns>0.03*W*H && ng>0.1*W*H?(
+      ms/=ns; mg/=ng;
+      n = ns + ng;
+      ns*ng/n^2*norm(mg - ms)^2/max(1,(ns*(qs/ns - dot(ms,ms)) + ng*(qg/ng - dot(mg,mg)))/n)
+    ):0"
+  t={"2*1.1^yM"} quality={iM}
+  rm.
+  # Apply the best threshold, and remove isolated errors with a median filter.
+  {w},1,1,1,"b = h#-1; for (Y = 1, Y<h#-1, ++Y, i(#-1,x,Y)>"$t"?(b = Y; break())); b/h#-1"
+  f. "med(crop(x - 6,0,13,1,1))"
+  rm[-3,-2] => ground
+  u $quality
+
+# Find the water below straight and horizontal edges (shore or horizon): start from each edge, and grow a region
+# downwards, by adding pixels that are close to the color of the water around them. The region is water only if its top
+# really follows
+# an edge of the image: otherwise, it is something that also exists above the line (a mountain, ...).
+# Selection is [lab,ground]. Insert a binary mask [water]. The status is set to its area.
+_fx_papercraft_shore :
+  W,H:={0,[w,h]}
+  +r[0] {0,"round([w,h]*min(1,160/max(w,h)))"},1,3,2
+  {[w,h]},1,2,"abs([ i(#-1,x + 1,y,0,0,0,1) - i(#-1,x - 1,y,0,0,0,1),
+    i(#-1,x,y + 1,0,0,0,1) - i(#-1,x,y - 1,0,0,0,1) ])/2" => slopes
+  +channels[slopes] 0 b. 1.2% a[-3,-1] c => small,slopes  # [L,a,b,roughness along the x-axis]
+  w,h:={small,[w,h]}
+
+  # Find the straight edges. Signed derivatives are averaged, so that textures cancel out.
+  $w,$h,1,3,"V = I(#"$small",x,y + 1) - I(#"$small",x,y - 1); [ V[0],V[1],V[2] ]"
+  +norm. b. x,5%,1,0 b.. x,5%,1,0 norm..
+  f.. "S = i; S>6 && S>0.75*i(#-1) && S>=i(x,y - 1) && S>=i(x,y + 1) && y>h*(i(#1,x*w#1/w,0) - 0.03) &&
+    y<0.93*h?S:0" rm.
+  => edges
+  1,$h,1,1,"
+    n = s = 0;
+    for (X = 0, X<w#"$edges", ++X, S = max(crop(#"$edges",X,y - 1,1,3)); S?(++n; s+=min(S,40)));
+    n>0.15*w#"$edges"?s/w#"$edges":0" => rows
+  1,6,1,1,"begin(R = crop(#"$rows",0,0,1,h#"$rows"));
+    ym = argmax(R);
+    score = R[ym];
+    for (k = 0, k<h#"$rows", ++k, abs(k - ym)<0.03*h#"$rows"?(R[k] = 0));
+    score>1?ym:1e5"
+  sort. +,y => lines
+  $w,$h,1,1,"
+    V = (I(#"$small",x,y + 1) + I(#"$small",x,y + 2) - I(#"$small",x,y - 1) - I(#"$small",x,y - 2))/2;
+    norm(V[0],V[1],V[2])" => steps
+  skyA,skyB:={small,"  # Mean color of the sky
+    n = 1e-5; C = vector4(0);
+    for (Y = 0, Y<h, ++Y, for (X = 0, X<w, ++X, Y<h*(i(#1,X*w#1/w,0) - 0.03)?(C+=I(X,Y); ++n)));
+    [ C[1],C[2] ]/n"}
+  $w,$h => water
+  n,Lw,Aw,Bw=0
+  6,1,1,1,-1 => axes
+  repeat {lines,h} {
+    line={lines,i(0,$>)}
+    if $line>$h break fi
+    $w,$h,1,1,"
+      V = I(#"$small");
+      y>"$line" && y<="$line" + 3 && max(crop(#"$edges",x,"$line" - 1,1,3))>0 &&
+        (!"$n" ||  # Ignore the objects on the water
+        (abs(V[0] - "$Lw")<20 && norm(V[1] - "$Aw",V[2] - "$Bw")<12 + 0.2*norm("$Aw,$Bw")) ||
+        (V[0]>"$Lw" && norm(V[1] - "$skyA",V[2] - "$skyB")<10))" => region
+    _fx_papercraft_flood[region] [small],$line,30
+    l[region] { erode 3 dilate 3 }
+    area,width,support,common,touch,rough,gx,gy,L,A,B={region,"
+      n = s = nl = ok = both = t = t1 = t2 = 0; G = vector2(0); M = vector4(0);
+      for (X = 0, X<w, ++X,
+        f = -1;
+        for (Y = 0, Y<h, ++Y, i(X,Y)?(
+          f<0?(f = Y);
+          ++n;
+          both+=i(#"$water",X,Y);
+          G+=I(#"$slopes",X,Y);
+          M+=I(#"$small",X,Y);
+        ));
+        f>=0?(
+          ++s;
+          f<="$line" + 2?(++nl; ok+=max(crop(#"$steps",X,"$line" - 1,1,3))>6 || i(#"$water",X,"$line"));
+          f<h*(i(#1,X*w#1/w,0) + 0.04)?(++t; t1+=f; t2+=f^2);  # Is this column in contact with the sky?
+        );
+      );
+      n = max(1,n);
+      M/=n;
+      [ n/(w*h),s/w,ok/max(1,nl),both/n,t/max(1,s),t>0.2*s?sqrt(max(0,t2/t - (t1/t)^2))/h:0,G/n,M[0],M[1],M[2] ]"}
+    dsky:=norm($A-$skyA,$B-$skyB)  # Water often reflects the sky
+    # Water is large, wide, its texture is mostly horizontal, and its color is not the one of grass, sand or snow.
+    ok:=$area>0.02" && "$width>0.2" && "$support>0.6" && "$rough<0.015" && "$gx<0.9*$gy" && "$gy>0.25
+    ok:=$ok" && "$L<85" && "$B<12" && "($A>-12" || "$B<0)
+    # Sea below the sky.
+    ok:=$ok" && "($touch<0.2" || "($width>0.6" && "$rough<0.006" && "$gx<0.55*$gy" && "($dsky<15" || "$B<-5)))
+    ok:=$ok" && "(!$n" || "$common>0.5" || "($dsky<10" && "$L>$Lw))
+    if $ok
+      f[water] "i || i(#"$region")"
+      Lw,Aw,Bw:={water,"n = 1e-5; C = vector4(0); for (q = 0, q<wh, ++q, i[q]?(C+=I[#"$small",q]; ++n)); C/=n;
+        [ C[0],C[1],C[2] ]"}
+      =[axes] $line,$n n+=1
+    fi
+    rm[region]
+  }
+  repeat $n {  # Remove what stands on a lower shore (jetty, houses, ...): its color is not the one of the water
+    line={axes,i($>,0)}
+    eval "
+      const line = "$line";
+      for (X = 0, X<w#"$water", ++X,
+        max(crop(#"$edges",X,line - 1,1,3))>12 && i(#"$water",X,min(h#"$water" - 1,line + 3))?(
+          diff = 0;
+          for (Y = max(0,line - 3), Y<line, ++Y, V = I(#"$small",X,Y);
+            diff = max(diff,norm(V[0] - "$Lw",V[1] - "$Aw",V[2] - "$Bw")));
+          R = (I(#"$small",X,min(h#"$water" - 1,line + 3)) + I(#"$small",X,min(h#"$water" - 1,line + 4)))/2;
+          diff>19?for (Y = line, Y>=0, --Y,
+            V = I(#"$small",X,Y) - R;
+            Y<line - 1 && norm(V[0],V[1],V[2])<9?break();
+            i(#"$water",X,Y) = 0;
+          );
+        );
+      )"
+  }
+  rm[edges,rows,lines,slopes,steps]
+  if $n  # Add the reflections of what is above the shore
+    +b[small] 1% => soft
+    +dilate[water] {2*round(4%*$h)+1} => near
+    f[water] "i || (i(#"$near") && i(#"$small",x,y,0,3)<8 && (
+      V = I(#"$soft"); ok = 0;
+      repeat ("$n",k,
+        axis = i(#"$axes",k,0);
+        R = I(#"$soft",x,2*axis + 1 - y,0,0,1);
+        D = V - R;
+        ok|=y>axis + 1 && abs(D[0])<20 && norm(D[1],D[2])<12;
+      );
+      ok))"
+    rm[soft,near]
+    l[water] { dilate 3 erode 5 dilate 3 }
+  fi
+  rm[axes]
+  if $n
+    l[water] { erode 3 dilate 3 }
+
+    # Fill the small holes that have almost the same color as the water around them.
+    +f[water] "!i" label_fg. 0 => id
+    # Mean of (color of a hole - color of the water around it), number of pixels, far from water?
+    {1+{id,iM}},1,1,5 => stats
+    $w,$h,1,4,"i(#"$water")?(V = I(#"$small"); V[3] = 1; V):vector4(0)" b. 5% => around
+    eval "
+      repeat (wh#"$id",q,
+        k = i[#"$id",q];
+        k?(
+          S = I[#"$stats",k]; V = I[#"$small",q]; R = I[#"$around",q]; far = R[3]<1e-3;
+          V-=R/max(1e-3,R[3]);
+          S+=[ V[0],V[1],V[2],1,far ];
+          I[#"$stats",k] = S;
+        );
+      );
+      for (k = 1, k<w#"$stats", ++k,
+        S = I[#"$stats",k]; n = max(1,S[3]); S/=n;
+        I[#"$stats",k] = vector5(n<0.01*wh#"$id" && !S[4] && abs(S[0])<20 && norm(S[1],S[2])<10);
+      )"
+    f[water] "k = i(#"$id"); i || (k && i[#"$stats",k])"
+    rm[id,stats,around]
+  fi
+  r[water] $W,$H,1,1,3 ge[water] 0.5
+  rm[small]
+  u {water,ia}
+
+# Grow a binary region. $1 = Image with channels [L,a,b,roughness], $2 = Top limit, $3 = Maximum number of iterations.
+_fx_papercraft_flood :
+  pass$1 0
+  n=0
+  repeat $3 {
+    n0,n:=$n,{0,is}
+    if $n<=1.01*$n0 break fi
+    # Average color of the region around each pixel, then add the neighbors that are close to it.
+    {0,[w,h]},1,4,"V = I(#1); V[3] = 1; i(#0)?V:vector4(0)" b. 4% f. "i3>1e-4?I/i3:vector4(-1000)"
+    +dilate[0] {2*round(2.5%*{0,h})+1}
+    f[0] "
+      i || (i(#-1) && y>"$2" && (
+        V = I(#1); R = I(#-2); D = V - R;
+        V[3]<4 && abs(D[0])<13 && norm(D[1],D[2])<8 + 0.1*norm(R[1],R[2])))"
+    rm[-2,-1]
+  }
+  rm.
+
+# Draw water as a stack of wavy paper strips.
+# Selection is [image,water_mask] (same size). Return a RGB image with size $1,$2.
+# $3 = Height of the nearest strip (relative to the largest dimension), $4,$5 = Unit vector pointing to the light,
+# $6 = Shadow length (relative to the height of the strip), $7 = Shadow opacity, $8 = Edge thickness (pixels),
+# $9 = Use the craft palette.
+_fx_papercraft_waves :
+  W,H,dmax:=$1,$2,max($1,$2)
+  w,h:={0,[w,h]}
+
+  # Get the color of the water around each pixel, without the colors of the other areas.
+  {0,[w,h]},1,4,"[ I(#0)*i(#1),i(#1) ]" b. {1%*max($w,$h)} f. "I/max(1e-4,i3)" => color
+
+  # Get the position of the strips: image 'wave' gives the ordinate of the top of the strip 'y' at abscissa 'x'.
+  top:="Y = 0; while (Y<h#1 && sum(crop(#1,0,Y,w#1,1))<1,++Y); Y"/$h
+  1,500 => rows
+  nb:="
+    Y = "$top*$H";
+    n = 0;
+    while (n<h - 1 && Y<"$H",
+      i[n++] = Y;
+      Y+=max(4,$3*"$dmax"*lerp(0.22,1,(Y/"$H" - "$top")/max(0.05,1 - "$top")));
+    );
+    i[n] = Y;
+    n"
+  $W,{$nb+1},1,1,"
+    begin(
+      srand(7);
+      phase = expr('0',2*h);
+      for (k = 0, k<2*h, ++k, phase[k] = u(2*pi));
+    );
+    T = y?i(#"$rows",0,y) - i(#"$rows",0,y - 1):1;
+    i(#"$rows",0,y) + (y?0.2*T*(sin(x/(1.3*T) + phase[2*y]) + 0.5*sin(x/(0.77*T) + phase[2*y + 1])):0)" => wave
+
+  # Get the colors of each strip, and reduce their number.
+  $w,$nb,1,3,"
+    y0 = i(#"$rows",0,y); y1 = i(#"$rows",0,y + 1);
+    C = [ 0,0,0 ]; n = 1e-3;
+    repeat (5,k,
+      V = I(#"$color",x,lerp(y0,y1,(k + 0.5)/5)*h#"$color"/"$H",0,1,1);
+      m = V[3]>0.5;
+      C+=m*[ V[0],V[1],V[2] ]; n+=m;
+    );
+    n>0.5?C/n:[ -1,-1,-1 ]" => tab
+  # Fill columns without water with the closest color of the strip
+  eval "
+    for (Y = 0, Y<h#"$tab", ++Y,
+      last = -1;
+      for (X = 0, X<w#"$tab", ++X,
+        i(#"$tab",X,Y)>=0?(
+          last<0?(repeat (X,k,I(#"$tab",k,Y) = I(#"$tab",X,Y)); 0);
+          last = X;
+        ):last>=0?(I(#"$tab",X,Y) = I(#"$tab",last,Y); 0);
+      );
+      last<0?(repeat (w#"$tab",k,I(#"$tab",k,Y) = Y?I(#"$tab",k,Y - 1):[ 80,120,140 ]); 0);
+    )"
+  b[tab] x,1.2%
+  srgb2lab[tab]
+  if $9  # Use the blues and the greens of the palette
+    (156,91,58,36,243^192,138,102,72,233^199,135,92,63,218) srgb2lab.
+  else +colormap[tab] 7,1,0
+  fi => pal
+  index[tab] [pal],0,1 lab2srgb[tab]
+  rm[color,pal]
+
+  $W,$H,1,3,"
+    const nb = "$nb";
+    const sw = w#"$tab"/w;
+    for (k = 0, k<nb - 1 && i(#"$wave",x,k + 1)<=y, ++k);
+    y0 = i(#"$wave",x,k); y1 = i(#"$wave",x,k + 1);
+    T = y1 - y0;
+    strip(n) = (
+      V_ = I(#"$tab",int((x + 1.5*(y - y0)*(((n*0.618)%1) - 0.5))*sw),n,0,0,1);
+      (10 + V_*245/255)*(1 + 0.05*((n%2)*2 - 1))
+    );
+    C = strip(k);
+    L = max(1,$6*T);
+    d = y - i(#"$wave",x + $4*L,k,0,0,1,1);  # Distance to the strip above, seen from the light
+    s = k?cut(1 - d/L,0,1)^1.5:0;
+    C*=1 - $7*s;
+    e = y1 - y;
+    C+=(k<nb - 1)*(1 - cut(e - $8 + 0.5,0,1))*(18 + 0.12*C);  # Lit edge
+    t = k?cut(y - y0 + 0.5,0,1):1;
+    t<1?(P = strip(k - 1); C = lerp(P*1.12 + 18,C,t));
+    cut(C,0,255)"
+  k.
+
+# Cover clouds with discs. Selection is [cloud_mask]. Return one row per disc: [x,y,radius], relative to the largest
+# dimension of the mask. The status is set to the number of discs. $1 = Maximum radius (relative to the dimension).
+_fx_papercraft_puffs :
+  size:=max(w,h)
+  # The distance to the border of the cloud is the radius of the largest disc that fits there.
+  distance 0
+  f. "min(i,$1*"$size"*(0.75 + 0.25*sin(0.37*x + 1.3)*cos(0.29*y)))"
+  3,400
+  nb:="
+    n = 0;
+    # Put a disc where there is the most room, clear this place, and start again.
+    while (n<h#1,
+      r = 0;
+      for (Y = 0, Y<h#0, ++Y, for (X = 0, X<w#0, ++X, v = i(#0,X,Y); v>r?(r = v; xr = X; yr = Y)));
+      r<max(1.5,0.12*$1*"$size")?break();
+      copy(i(#1,0,n),[ xr + 0.5,yr + 0.5,r ]/"$size");
+      ++n;
+      d = 0.8*r;
+      for (Y = max(0,int(yr - d)), Y<=min(h#0 - 1,yr + d), ++Y,
+        for (X = max(0,int(xr - d)), X<=min(w#0 - 1,xr + d), ++X,
+          norm(X - xr,Y - yr)<=d?(i(#0,X,Y) = 0);
+        );
+      );
+    );
+    n"
+  k.
+  if $nb rows. 0,{$nb-1} fi
+  u $nb
+
+# Draw discs as three nested masks (one per channel). Selection is [discs].
+# $1,$2 = Size, $3,$4 = Unit vector pointing to the light.
+_fx_papercraft_discs :
+  $1,$2,1,3 => canvas
+  size:=max($1,$2)
+  rmax:=$size*{0,"M = 0; repeat (h,k,M = max(M,i(2,k))); M"}
+  repeat {0,h} {
+    x,y,r:={0,$size*crop(0,$>,3,1)}
+    repeat {$r>0.35*$rmax?3:$r>0.2*$rmax?2:1} {  # Small discs are only used for the outline
+      s,t:=arg0($>,1.12,0.86,0.55),arg0($>,0,0.16,0.3)
+      sh[canvas] $>,$>
+      ellipse. {$x+$t*$r*$3},{$y+$t*$r*$4},{$s*$r},{$s*$r},0,1,1
+      rm.
+    }
+  }
+  k[canvas]
+  b. 0.8 f. "cut((i - 0.5)*2 + 0.5,0,1)"
+
+# Insert the masks of the forest and of the grass of image [0]. Selection is [image,areas].
+# The forest is made of the dark areas that are green or yellowish green. Almost black areas are only taken into account
+# when there is something green around. The grass is made of the lighter green areas.
+_fx_papercraft_forest :
+  +srgb2lab[0] b. 0.4% => lab
+  {0,[w,h]},1,1,"V = I(#"$lab"); A = I(#1); A[0]<0.5 && A[2]<0.5 && V[1]<-5 && V[2]>4 && V[0]<60" => green
+  wooded:=cut(50*({green,ia}-0.01),0,1)  # A few green spots are not enough to make a forest
+  b[green] 9% *[green] $wooded
+
+  # Meadows are large areas that are yellowish green, with only a few dark spots: there is no tree there, but grass.
+  {0,[w,h]},1,4,"V = I(#"$lab"); A = I(#1); A[0]<0.5 && A[2]<0.5 && V[1]<-3 &&
+    V[2]>4?[ V[0],V[2],V[0]<15,1 ]:vector4(0)" b. 8%
+  f. "i3>0.05?cut((i1/max(1,i0) - 1)/0.08,0,1)*cut((0.35 - i2/i3)/0.1,0,1):0" channels. 0 => meadow
+  {0,[w,h]},1,2,"
+    V = I(#"$lab");
+    A = I(#1);
+    dark = max(0,24 - V[0]);
+    free = (1 - A[0])*(1 - A[2])*cut((4 - V[1])/5,0,1);          # Not the sky, nor the water, nor something red
+    forest = free*cut((V[2] + 4 + V[0]/8 + 0.6*dark)/8,0,1)*      # Not blue, except if it is very dark
+             cut((48 - V[0])/12,0,1)*                  # Not bright
+             cut(i(#"$green")*14 - 0.3,0,1)*                     # Not far from something green
+             (1 - i(#"$meadow"));
+    grass = free*(1 - forest)*cut((V[2] - 8)/8,0,1)*
+      cut((V[0] - 30 + 20*i(#"$meadow"))/10,0,1)*cut((85 - V[0])/10,0,1)*cut((1 - V[1])/4,0,1);
+    [ forest,grass ]"
+  rm[lab,green,meadow]
+  +b. 2.5% *. 4 -. 1 c. 0,1 *[-2,-1]  # Remove small isolated areas
+  k[0,2]
+
+# Choose the position, the size and the color of the trees and of the tufts of grass.
+# Trees are thrown at random, from the largest ones to the smallest ones, then slightly moved to match the trees of the
+# image: a tree must be inside the forest, and differ from what is on its left and on its right. The second pass fills
+# the remaining areas with small trees.
+# Selection is [image,forest_and_grass_masks]. Return one row per item, from back to front: bottom, center, height,
+# model and color.
+# The status is set to the number of items.
+# $1 = Density of trees, in [0,1], $2 = Maximum height, $3 = Density of grass.
+_fx_papercraft_plant :
+  +srgb2lab[0] channels. 0 => light
+  {0,[w,h]},1,2,"c?i(#"$light",x,y,0,0):i(#1,x,y,0,0)" rm[light] cumulate. x  # Get the sum of a segment in one step
+  7,6000
+  nb:="
+    const W = w#0;
+    const H = h#0;
+    const size = $2;
+    const sx = "{lerp(0.42,0.18,$1)}";  # Minimum spacing between two trees
+    const sy = "{lerp(0.6,0.13,$1)}";
+    add(xa,xb,Y,sm,sl,sn) = (  # Add the mask and the lightness of the pixels (xa...xb,Y)
+      _a = max(0,xa);
+      _b = min(W - 1,xb);
+      _a<=_b?(
+        sm+=i(#2,_b,Y,0,0) - (_a?i(#2,_a - 1,Y,0,0):0);
+        sl+=i(#2,_b,Y,0,1) - (_a?i(#2,_a - 1,Y,0,1):0);
+        sn+=_b - _a + 1;
+      );
+    );
+    score(X,Y,T) = (
+      m1 = l1 = n1 = m2 = l2 = n2 = 0;
+      for (r = 0, r<8, ++r,
+        _v = (r + 0.5)/8;
+        _y = max(0,round(Y - T + _v*T));
+        _d = 0.21*T*_v;
+        xl = round(X - _d);
+        xr = round(X + _d);
+        _e = max(1,round(0.8*_d));
+        add(xl,xr,_y,m1,l1,n1);
+        add(xl - _e,xl - 1,_y,m2,l2,n2);
+        add(xr + 1,xr + _e,_y,m2,l2,n2);
+      );
+      inside = m1/max(1,n1);
+      match = n2?min(1,abs(l1/max(1,n1) - l2/n2)/12):0;
+      inside + 0.6*match
+    );
+    is_free(X,Y,T) = (
+      _ok = 1;
+      for (k = 0, _ok && k<n, ++k,
+        _T = 0.5*(T + i(#3,2,k));
+        _ok = abs(X - i(#3,1,k))>sx*_T || abs(Y - i(#3,0,k))>sy*_T;
+      );
+      _ok
+    );
+    n = seed = 0;
+    repeat ($1?2:0,pass,
+      for (t = size, t>=max(5,0.2*size), t*=0.8,
+        repeat (min(4000,15*W*H/(t*t)),
+          srand(++seed);  # The result of a throw does not depend on the previous ones
+          T0 = t*u(0.85,1.1);
+          X0 = u(W);
+          Y0 = min(H - 1,u(H + 0.2*T0));
+          i(#1,X0,max(0,Y0 - 0.3*T0),0,0)>0.4 && n<3000 && is_free(X0,Y0,0.8*T0)?(
+            best = score(X0,Y0,T0);
+            inside0 = inside;
+            match0 = match;
+            repeat (inside<0.5?0:pass?4:12,
+              X1 = X0 + u(-0.2,0.2)*T0;
+              Y1 = min(H - 1,Y0 + u(-0.2,0.2)*T0);
+              s1 = score(X1,Y1,T0);
+              s1>best?(best = s1; inside0 = inside; match0 = match; X0 = X1; Y0 = Y1);
+            );
+            inside0>0.82 && (pass?t<0.6*size:match0>0.5) && is_free(X0,Y0,T0)?(
+              C = [ 0,0,0 ];
+              sum = 1e-3;
+              repeat (40,
+                _v = sqrt(u);
+                _x = X0 + 0.2*T0*_v*u(-1,1);
+                _y = max(0,Y0 - T0 + _v*T0);
+                _m = i(#1,_x,_y,0,0);
+                C+=_m*I(#0,_x,_y);
+                sum+=_m;
+              );
+              C/=sum;
+              is_round = dot(C,[ 0.3,0.6,0.1 ])>70 || C[0]>1.1*C[1];
+              copy(i(#3,0,n),[ Y0,X0,(is_round?0.75:1)*T0,is_round?6 + int(u(2.99)):int(u(5.99)),14 + 1.3*C ]);
+              ++n;
+            );
+          );
+        );
+      );
+    );
+
+    # Grass: small tufts, larger when they are near.
+    $3?(
+      top = H;
+      for (Y = H - 1, Y>=0, --Y, for (X = 0, X<W, X+=4, i(#1,X,Y,0,1)>0.5?(top = Y)));
+      nt = n;
+      for (Y0 = top, Y0<H + 10 && n<h#3, 0,
+        T = 0.045*max(W,H)*lerp(0.2,1,(Y0 - top)/max(1,H - top));
+        for (X0 = 0, X0<W && n<h#3, X0+=T*lerp(2.2,0.7,$3),
+          srand(++seed);
+          X1 = X0 + u(T);
+          Y1 = Y0 + u(0.3*T);
+          _y = min(H - 1,Y1);
+          T>=3.5 && i(#1,X1,_y,0,1)>0.6 && i(#1,X1,max(0,_y - 0.5*T),0,1)>0.4?(
+            copy(i(#3,0,n),[ Y1,X1,T*u(0.7,1.2),9 + int(u(2.99)),
+              10 + u(0.9,1.1)*lerp(vector3(avg(I(#0,X1,_y))),I(#0,X1,_y),0.8) ]);
+            ++n;
+          );
+        );
+        Y0+=T*lerp(0.9,0.35,$3);
+      );
+    );
+    n"
+  k.
+  if $nb rows. 0,{$nb-1} sort. +,y fi
+  u $nb
+
+# Draw trees and grass. Return a RGBA image, with premultiplied colors and an opacity in [0,1].
+# $1,$2 = Size, $3 = Scale factor of the items, $4,$5 = Unit vector pointing to the light, $6 = Shadow length,
+# $7 = Shadow softness (both relative to the height of the item), $8 = Shadow opacity.
+_fx_papercraft_draw :
+  # Each model is drawn only once, at the largest size, then resized for each item.
+  hmax:=min(600,max(32,round($3*{"M = 0; repeat (h,k,M = max(M,i(2,k))); M"})))
+  $1,$2,1,4 => canvas
+  repeat 12 {
+    m=$>
+    if {0,"ok = 0; repeat (h,k,ok|=i(3,k)=="$m"); ok"}  # Only draw the models that are used
+      hm:=$m<9?$hmax:max(32,round($hmax/3))
+      _fx_papercraft_sprite $hm,$m,$4,$5 => item$m
+      +channels[item$m] 0 expand. xy,{round(0.1*$hm)},0 b. {$7*$hm} => shadow$m
+    fi
+  }
+  repeat {0,h} {
+    y,x,t:={0,$3*crop(0,$>,3,1)}
+    model={0,i(3,$>)}
+    hm:=$model<9?$hmax:max(32,round($hmax/3))
+    color={0,crop(4,$>,3,1)}
+    # Shadow of the item, then the item itself.
+    +r[shadow$model] {shadow$model,"vmax(1,round([w,h]*"{$t/$hm}"))"},1,1,2 *. $8 => mask
+    {mask,[w,h]},1,3 => sprite
+    sh[canvas] 0,2
+    j. [sprite],{round([$x,$y-$t/2]-[{mask,[w,h]}]/2-$6*$t*[$4,$5])},0,0,1,[mask],1
+    rm. rm[sprite,mask]
+    +r[item$model] {item$model,"vmax(1,round([w,h]*"{$t/$hm}"))"},1,3,2 => mask
+    {mask,[w,h]},1,4,"
+      V = I(#"$mask");
+      V[0]>0?(V/=V[0]; [ ["$color"]*V[1]*(1 + 0.25*V[2]) + 22*V[2],1 ]):vector4(0)" => sprite
+    channels[mask] 0
+    j[canvas] [sprite],{round([$x-{mask,w}/2,$y-{mask,h}])},0,0,1,[mask],1
+    rm[sprite,mask]
+  }
+  k[canvas]
+
+# Insert a tree or a tuft of grass, made of overlapping pieces of paper. Channels are [opacity,lightness,lit_edges].
+# $1 = Height, $2 = Model (0...5: fir, 6...8: round tree, 9...11: grass), $3,$4 = Unit vector pointing to the light.
+_fx_papercraft_sprite :
+  nb={"arg0(int($2/3),4 + $2%3,4 + $2%3,3,5)"}
+  # Index of the visible piece: 0 = none, 1 = trunk, 2 = lowest piece, ...
+  {2*round($1*($2<6?0.56:$2<9?0.8:1.5))},{2*$1},1,1,"
+    begin(
+      const nb = "$nb";
+      rnd = vector64(0);
+      srand(1 + $2);
+      for (k = 0, k<64, ++k, rnd[k] = u);
+      lean = 0.05*(rnd[0] - 0.5);
+    );
+    X = (x + 0.5)/w;
+    Y = (y + 0.5)/h;
+    res = $2<9 && Y>0.6 && Y<0.995 && abs(X - 0.5)<($2<6?0.035:0.03 + 0.03*Y^4)?1:0;
+    $2<6?(  # Fir: triangular pieces with teeth
+      Y<0.9?(res = 0);
+      repeat (nb,t,
+        q = (t + 1)/nb;
+        top = t?0.91*((t - 0.55)/nb)^0.85:0;
+        bottom = 0.02 + 0.91*q^0.85;
+        hwidth = (0.08 + 0.39*q^0.9)*(0.88 + 0.24*rnd[12 + t]);
+        a = (X - 0.5 - lean*(1 - q) - 0.03*(rnd[2 + t] - 0.5))/hwidth;
+        if (abs(a)<1,
+          v = (Y - top)/(bottom - top);
+          teeth = abs(((a + 1)*(3 + round(1.2*t + rnd[22 + t]))/2 + rnd[32 + t])%1 - 0.5);
+          v>=0 && abs(a)<=0.07 + (t?0.9:0.95)*v^1.1 && Y<=bottom + 0.045*a^2 - 0.055*teeth*(1 + rnd[42 + t])?(
+            res = nb + 1 - t;
+            break();
+          );
+        );
+      );
+    ):$2<9?(  # Round tree: three nested clumps of discs, shifted to the light
+      ratio = w/h;
+      repeat (nb,t,
+        s = 1 - 0.27*t;
+        repeat (8,k,
+          ang = (k + 0.7*rnd[2 + k])*pi/4;
+          dist = k?0.19 + 0.05*rnd[12 + k]:0;
+          cx = 0.5*ratio + s*dist*1.15*cos(ang) + 0.06*t*$3;
+          cy = 0.4 + s*dist*1.2*sin(ang) + 0.06*t*$4;
+          norm(X*ratio - cx,Y - cy)<s*(k?0.13 + 0.035*rnd[22 + k]:0.22)?(res = t + 2);
+        );
+      );
+    ):(  # Grass: curved blades
+      repeat (13,k,
+        base = 0.2 + 0.6*(k + rnd[2 + k])/14;
+        v = 1 - Y;                                                 # 0: bottom, 1: top
+        len = 0.55 + 0.45*rnd[17 + k] - 1.1*(base - 0.5)^2;
+        cx = base + (0.9*(base - 0.5) + 0.25*(rnd[32 + k] - 0.5))*(v/len)^1.7*len;
+        v<len && abs(X - cx)<0.028*(1 - v/len)^0.7?(res = max(res,2 + (k*7)%nb));
+      );
+    );
+    res" => pieces
+  {[w,h]},1,3,"
+    T = i(#"$pieces");
+    T?(
+      shadow = 0;
+      repeat (4,l,shadow+=i(#"$pieces",x + "{$3*0.022*$1}"*(l + 1),y + "{$4*0.022*$1}"*(l + 1))>T);
+      edge = i(#"$pieces",x + "{2.5*$3}",y + "{2.5*$4}")<T;
+      [ 1,(1 - 0.13*shadow)*(T>1?0.86 + 0.28*(T - 1)/"$nb":0.6),edge ]
+    ):[ 0,0,0 ]"
+  rm[pieces]
+  r. 50%,50%,1,3,2
+
+#@gui _
